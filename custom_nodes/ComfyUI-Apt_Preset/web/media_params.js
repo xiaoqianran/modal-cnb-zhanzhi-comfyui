@@ -44,14 +44,6 @@ function setWidgetVisible(node, widget, visible) {
     node.setDirtyCanvas?.(true, true);
 }
 
-const VIDEO_MODES = new Set([
-    "Hunyuan-Video",
-    "Wan2.x",
-    "LTX-2",
-    "CogVideoX-1.5",
-    "MiniMax-H3",
-]);
-
 const ASPECT_RATIOS = {
     "1:1（正方形）": [1, 1],
     "2:3（竖版照片）": [2, 3],
@@ -63,16 +55,7 @@ const ASPECT_RATIOS = {
     "21:9（超宽屏）": [21, 9],
 };
 
-const TEMPORAL_RULES = {
-    "Hunyuan-Video": [4, 1],
-    "Wan2.x": [4, 1],
-    "LTX-2": [8, 1],
-    "CogVideoX-1.5": [8, 1],
-    "MiniMax-H3": [17, 5],
-};
-
 const CALCULATION_INPUTS = [
-    "mode",
     "size_multiple",
     "aspect_ratio",
     "megapixels",
@@ -95,7 +78,6 @@ function widgetValue(node, name, fallback) {
 }
 
 function calculateValues(node) {
-    const mode = String(widgetValue(node, "mode", "MiniMax-H3"));
     const multiple = Math.max(1, Number(widgetValue(node, "size_multiple", 32)) || 32);
     const ratio = ASPECT_RATIOS[widgetValue(node, "aspect_ratio", "1:1（正方形）")] || [1, 1];
     const megapixels = Number(widgetValue(node, "megapixels", 0.6)) || 0.6;
@@ -104,15 +86,7 @@ function calculateValues(node) {
     const scale = Math.sqrt(megapixels * 1024 * 1024 / (ratio[0] * ratio[1]));
     const width = Math.max(multiple, pythonRound(ratio[0] * scale / multiple) * multiple);
     const height = Math.max(multiple, pythonRound(ratio[1] * scale / multiple) * multiple);
-    let frameCount = Math.max(1, pythonRound(seconds * fps));
-    const temporalRule = TEMPORAL_RULES[mode];
-    let length = frameCount;
-    if (temporalRule) {
-        const [frameMultiple, frameOffset] = temporalRule;
-        frameCount = Math.max(frameOffset, frameCount);
-        length = frameCount + ((frameOffset - (frameCount % frameMultiple)) % frameMultiple + frameMultiple) % frameMultiple;
-    }
-    return { width, height, length };
+    return { width, height, length: Math.max(1, pythonRound(seconds * fps)) };
 }
 
 function addResultDisplay(node) {
@@ -159,15 +133,13 @@ function updateResultDisplay(node) {
 }
 
 function syncModeWidgets(node) {
-    const mode = node.widgets?.find((widget) => widget.name === "mode");
     const sizeMultiple = node.widgets?.find((widget) => widget.name === "size_multiple");
     const time = node.widgets?.find((widget) => widget.name === "time_s");
     const fps = node.widgets?.find((widget) => widget.name === "fps");
-    const showVideoParams = VIDEO_MODES.has(mode?.value);
 
     setWidgetVisible(node, sizeMultiple, true);
-    setWidgetVisible(node, time, showVideoParams);
-    setWidgetVisible(node, fps, showVideoParams);
+    setWidgetVisible(node, time, true);
+    setWidgetVisible(node, fps, true);
 }
 
 app.registerExtension({
@@ -185,7 +157,6 @@ app.registerExtension({
                 const callback = widget.callback;
                 widget.callback = (...args) => {
                     const callbackResult = callback?.apply(widget, args);
-                    if (name === "mode") syncModeWidgets(this);
                     updateResultDisplay(this);
                     return callbackResult;
                 };
@@ -204,158 +175,6 @@ app.registerExtension({
                 syncModeWidgets(this);
                 updateResultDisplay(this);
             }, 0);
-            return result;
-        };
-    },
-});
-
-function calculateReferenceImageSize(width, height, generationWidth, generationHeight, mode, isVideo = false) {
-    if (mode === "klein_image") {
-        return {
-            width: Math.floor(width / 16) * 16,
-            height: Math.floor(height / 16) * 16,
-        };
-    }
-    if (mode === "qwenEdit_image") {
-        return {
-            width: Math.max(64, Math.floor(Math.max(64, generationWidth) / 8) * 8),
-            height: Math.max(64, Math.floor(Math.max(64, generationHeight) / 8) * 8),
-        };
-    }
-    if (mode === "scail2") {
-        return {
-            width: isVideo ? Math.max(1, Math.floor(generationWidth / 2)) : generationWidth,
-            height: isVideo ? Math.max(1, Math.floor(generationHeight / 2)) : generationHeight,
-        };
-    }
-    const scale = mode === "minimax_max"
-        ? Math.min(1, 2048 / Math.min(width, height))
-        : Math.min(1, Math.sqrt((generationWidth * generationHeight) / (width * height)));
-    return {
-        width: Math.max(32, pythonRound(width * scale / 32) * 32),
-        height: Math.max(32, pythonRound(height * scale / 32) * 32),
-    };
-}
-
-function addReferenceSizeDisplay(node) {
-    if (node.__referenceSizeDisplay) return node.__referenceSizeDisplay;
-    const display = {
-        name: "reference_size_result",
-        type: "APT_REFERENCE_SIZE_RESULT",
-        value: "等待执行以读取输入尺寸",
-        options: { serialize: false },
-        draw(ctx, _node, width, y, height) {
-            const lines = String(this.value || "").split("\n");
-            ctx.save();
-            ctx.font = "600 13px Arial, sans-serif";
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            ctx.lineJoin = "round";
-            ctx.lineWidth = 2.5;
-            ctx.strokeStyle = "rgba(0, 0, 0, 0.68)";
-            ctx.fillStyle = "#ff9a40";
-            const lineHeight = 19;
-            const startY = y + height * 0.5 - ((lines.length - 1) * lineHeight) / 2;
-            lines.forEach((line, index) => {
-                const lineY = startY + index * lineHeight;
-                ctx.strokeText(line, width * 0.5, lineY);
-                ctx.fillText(line, width * 0.5, lineY);
-            });
-            ctx.restore();
-        },
-        computeSize(width) {
-            const lines = String(this.value || "").split("\n").length;
-            return [width, Math.max(26, lines * 19 + 7)];
-        },
-        mouse() {
-            return false;
-        },
-        async serializeValue() {
-            return undefined;
-        },
-    };
-    node.addCustomWidget(display);
-    node.__referenceSizeDisplay = display;
-    return display;
-}
-
-function updateReferenceSizeDisplay(node) {
-    const display = addReferenceSizeDisplay(node);
-    const sizes = node.__referenceSourceSizes;
-    if (!sizes || (!sizes.image && !sizes.video)) {
-        display.value = "等待执行以读取输入尺寸";
-        node.setDirtyCanvas?.(true, true);
-        return;
-    }
-
-    const lines = [];
-    if (sizes.image) {
-        const mode = String(widgetValue(node, "input_type", "minimax_match"));
-        const generationWidth = Number(widgetValue(node, "generation_width", 1344)) || 1344;
-        const generationHeight = Number(widgetValue(node, "generation_height", 768)) || 768;
-        const output = calculateReferenceImageSize(
-            sizes.image.source_width,
-            sizes.image.source_height,
-            generationWidth,
-            generationHeight,
-            mode,
-        );
-        lines.push(`image: ${output.width} × ${output.height}`);
-    }
-    if (sizes.video) {
-        const mode = String(widgetValue(node, "input_type", "minimax_match"));
-        let output = sizes.video;
-        if (mode === "klein_image" || mode === "qwenEdit_image" || mode === "scail2") {
-            const generationWidth = Number(widgetValue(node, "generation_width", 1344)) || 1344;
-            const generationHeight = Number(widgetValue(node, "generation_height", 768)) || 768;
-            output = calculateReferenceImageSize(
-                sizes.video.source_width,
-                sizes.video.source_height,
-                generationWidth,
-                generationHeight,
-                mode,
-                true,
-            );
-        }
-        lines.push(`video: ${output.width} × ${output.height}`);
-    }
-    display.value = lines.join("\n");
-    const computed = node.computeSize?.();
-    if (computed) node.setSize([Math.max(node.size?.[0] || 0, computed[0]), computed[1]]);
-    node.setDirtyCanvas?.(true, true);
-}
-
-app.registerExtension({
-    name: "AptPreset.ReferenceSize",
-    async beforeRegisterNodeDef(nodeType, nodeData) {
-        if (nodeData.name !== "view_Reference_Size") return;
-
-        const onNodeCreated = nodeType.prototype.onNodeCreated;
-        nodeType.prototype.onNodeCreated = function () {
-            const result = onNodeCreated?.apply(this, arguments);
-            addReferenceSizeDisplay(this);
-            for (const name of ["input_type", "generation_width", "generation_height"]) {
-                const widget = this.widgets?.find((candidate) => candidate.name === name);
-                if (!widget) continue;
-                const callback = widget.callback;
-                widget.callback = (...args) => {
-                    const callbackResult = callback?.apply(widget, args);
-                    updateReferenceSizeDisplay(this);
-                    return callbackResult;
-                };
-            }
-            setTimeout(() => updateReferenceSizeDisplay(this), 0);
-            return result;
-        };
-
-        const onExecuted = nodeType.prototype.onExecuted;
-        nodeType.prototype.onExecuted = function (message) {
-            const result = onExecuted?.apply(this, arguments);
-            const sizes = message?.reference_sizes?.at(-1);
-            if (sizes) {
-                this.__referenceSourceSizes = sizes;
-                updateReferenceSizeDisplay(this);
-            }
             return result;
         };
     },

@@ -28,7 +28,7 @@ from .NodeBasic.C_model import *
 from .NodeBasic.C_mask import *
 from .NodeBasic.C_latent import *
 from .NodeBasic.C_viewIO import *
-from .NodeBasic.C_viewReferenceSize import view_Reference_Size
+from .NodeBasic.C_viewReferenceSize import IO_Media_Size
 from .NodeBasic.View_video_compare import View_image_compare, View_video_compare
 from .NodeBasic.View_video_combine import View_video_combine
 from .NodeBasic.C_AD import *
@@ -54,7 +54,8 @@ from .NodeBasic.set_location import *
 from .NodeBasic.mask_human import *
 from .NodeChx.sum_text_yaml import *
 from .NodeChx.edit_imge import*
-from .NodeChx.Qwen_Image2 import sum_QwenImage2, sum_qwenImage21
+from .NodeChx.Qwen_Image2 import sum_QwenImage2, sum_qwenImage21, sum_H3ImageEdit
+from .NodeChx.execution_time import ExecutionTime
 
 from .NodeBasic.minimaxH3 import *
 from .NodeBasic.selflift_h3 import AD_selfliftH3_Sampler
@@ -115,6 +116,7 @@ NODE_CLASS_MAPPINGS= {
 "sum_stack_QwenEditPlus":sum_stack_QwenEditPlus,
 "sum_QwenImage2": sum_QwenImage2,
 "sum_qwenImage21": sum_qwenImage21,
+"sum_H3ImageEdit": sum_H3ImageEdit,
 "sum_stack_flux2_Klein": sum_stack_flux2_Klein,
 "sum_Flux3_Image": sum_Flux3_Image,
 
@@ -255,15 +257,15 @@ NODE_CLASS_MAPPINGS= {
 "AD_MinMax_Ref2_sample": AD_MinMax_Ref2_sample,
 "AD_MinMax_FL2": AD_MinMax_FL2,
 "AD_Media_editor": AD_Media_editor,
+
+#------------------------------------------------------------------------------
 "AD_scail2_generate": AD_scail2_generate,
 "AD_scail2_generate_refine": AD_scail2_generate_refine,
-
-
 "AD_MiniMax_guide": AD_MiniMax_guide,
 "AD_MinMax_Ref2_generate_refine": AD_MinMax_Ref2_generate_refine,
 "AD_MinMax_Ref2_generate": AD_MinMax_Ref2_generate,
 "AD_MinMax_FL2_generate": AD_MinMax_FL2_generate,
-
+#------------------------------------------------------------------------------
 
 
 "AD_sam_Crop": AD_sam_Crop,
@@ -313,7 +315,7 @@ NODE_CLASS_MAPPINGS= {
 "View_video_combine": View_video_combine,
 "View_image_compare": View_image_compare,
 "view_node_Script": view_node_Script, 
-"view_Reference_Size": view_Reference_Size,
+
 
 #-------------输入输出 IO_Port-------------------
 "basicIn_clip": basicIn_clip,
@@ -330,9 +332,9 @@ NODE_CLASS_MAPPINGS= {
 "basicIn_mask_INOUT": basicIn_mask_INOUT,
 
 "basicIn_OptionalPass": basicIn_OptionalPass,
-"basicIn_media_unpack": basicIn_media_unpack,
-"basicIn_media": basicIn_media,
 "basicIn_Media_Params": basicIn_Media_Params,
+#"basicIn_media_unpack": basicIn_media_unpack,
+#"basicIn_media": basicIn_media,
 
 "sch_Value":sch_Value,
 "sch_text" :sch_text,
@@ -340,7 +342,7 @@ NODE_CLASS_MAPPINGS= {
 
 
 
-
+"IO_Media_Size": IO_Media_Size,
 "IO_LoadImgBatch": IO_LoadImgBatch,
 "IO_LoadTextBatch": IO_LoadTextBatch,
 "IO_LoadVideoBatch": IO_LoadVideoBatch,
@@ -355,7 +357,8 @@ NODE_CLASS_MAPPINGS= {
 "IO_store_image": IO_store_image,
 
 "IO_image_select": IO_image_select,
-"IO_save_image": IO_save_image, 
+"IO_save_image": IO_save_image,
+"IO_save_text": IO_save_text, 
 "IO_input_any": IO_input_any,
 "IO_RegexPreset": IO_RegexPreset,
 #"IO_video_encode": IO_video_encode,
@@ -493,7 +496,7 @@ NODE_CLASS_MAPPINGS= {
 "Image_transform_layer_visual": Image_transform_layer_visual,
 "Image_expand_canvase_visual": Image_expand_canvase_visual,
 
-
+"Image_detail_recover": Image_detail_recover,
 #---ImgBatch-------------------------------------------
 
 
@@ -574,7 +577,6 @@ NODE_CLASS_MAPPINGS= {
 "Mask_BodySegment": Mask_BodySegment,
 
 
-
 #----------prompt----------------
 
 "excel_qwen_artistic":excel_qwen_artistic,    #N------------     
@@ -603,7 +605,7 @@ NODE_CLASS_MAPPINGS= {
 "text_wildcards":text_wildcards,
 "text_mul_Join":text_mul_Join,
 "text_loadText": text_loadText,    
-"text_saveText": text_saveText,
+
 "text_StrMatrix":text_StrMatrix,
 
 "text_clip_Generate":text_clip_Generate,
@@ -749,6 +751,7 @@ NODE_CLASS_MAPPINGS= {
 #"lay_compare_img": lay_compare_img,
 #"lay_iamge_conbine":lay_iamge_conbine,
 
+#"TY_ExecutionTime": ExecutionTime,
 #endregion------------------------隐藏节点-------------------------
 
 
@@ -761,6 +764,7 @@ NODE_CLASS_MAPPINGS= {
 
 
 NODE_DISPLAY_NAME_MAPPINGS = {
+    "TY_ExecutionTime": "Execution Time",
     "basicIn_media": "basicIn_media",
 
     "AD_MinMax_Ref2_generate": "AD_MinMax_Ref2_generate_废弃",

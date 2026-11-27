@@ -9,6 +9,55 @@ that setup does not extend the supported import scope.
 
 ## Test coverage
 
+Preview Bridge checks run against an isolated server using the candidate Impact
+Pack checkout. Do not replace files in a user's active ComfyUI installation.
+With the server ready:
+
+```bash
+IMPACT_E2E_BASE_URL=http://127.0.0.1:18172 \
+IMPACT_E2E_ARTIFACTS=/tmp/impact-preview-bridge \
+IMPACT_E2E_SAM_IMAGE=/path/to/subject.png \
+python -m pytest tests/test_e2e_preview_bridge.py tests/test_e2e_legacy_sam.py tests/test_e2e_widget_catalog.py tests/test_sam_api.py -v
+```
+
+The Bridge suite creates and wires nodes through Chrome, compares saved and
+displayed pixels, and reloads native workflows in both restoration modes. It
+checks repeated edits, queued results, registration failure/retry, restored latent
+`noise_mask`, and clearing a mask before changing the input. Legacy SAM checks
+use real ViT-B detection, repeat temp-file saves for both Bridge types and all
+three restoration modes, and compare a second latent Bridge's mask downstream.
+These cases require the configured SAM model and the SD1.5 VAE named in
+`tests/README.md`; the other Bridge cases need no model weights.
+Registration-failure and delayed-result tests control only those boundaries.
+SAM responses are captured and forwarded unchanged for pixel comparisons.
+
+Only the legacy SAM cases compute on the GPU. Every other case of the three files
+runs on a server started with `--cpu`, so the suite can be split into sessions
+that run side by side, one isolated server per session:
+
+```bash
+# GPU server: the cases that detect with SAM
+IMPACT_E2E_BASE_URL=http://127.0.0.1:18170 \
+IMPACT_E2E_ARTIFACTS=/tmp/impact-preview-bridge-sam \
+IMPACT_E2E_SAM_IMAGE=/path/to/subject.png \
+python -m pytest tests/test_e2e_preview_bridge.py tests/test_e2e_legacy_sam.py -k legacy_sam -v
+
+# --cpu servers, at the same time
+IMPACT_E2E_BASE_URL=http://127.0.0.1:18171 \
+IMPACT_E2E_ARTIFACTS=/tmp/impact-preview-bridge-cpu \
+python -m pytest tests/test_e2e_preview_bridge.py -k "not legacy_sam" -v
+
+IMPACT_E2E_BASE_URL=http://127.0.0.1:18172 \
+IMPACT_E2E_ARTIFACTS=/tmp/impact-widget-catalog \
+python -m pytest tests/test_e2e_widget_catalog.py -v
+```
+
+A session needs a server to itself, with its own port and `--base-directory`:
+the cases upload into its input directory, read its history and, in the restart
+cases, restart it through that session's `IMPACT_E2E_RESTART_COMMAND`. The
+sessions without a model can be split further with `-k`. Together they must
+report as many cases as the single command above, with none skipped.
+
 | Script | Setup through the UI | Assertions |
 | --- | --- | --- |
 | `tests/e2e_wildcards.py` | Create a blank workflow, search for and place ImpactWildcardProcessor and Preview as Text, drag a connection, enter text, select modes, click Run | UTF-8 file expansion, populate/fixed/reproduce behavior, editable/disabled text fields, websocket feedback, preview text |
@@ -16,7 +65,13 @@ that setup does not extend the supported import scope.
 | `tests/test_e2e_wildcard_tutorials.py` | Load hash-pinned tutorial PNGs, Export/reload; run the original LBW graph | Original wildcard widget names/order/values and links in both restoration modes; LBW output pixels match trusted Main |
 | `tests/e2e_dd_compat.py` | Load the prepared Detailer graph through the frontend file input, click Run | Successful SEGSDetailer inference with DifferentialDiffusion, output image loaded in the UI, non-degenerate image, changed pixels by mean/std comparison |
 | `tests/test_e2e_switches.py` | Create and wire nodes; import prepared graphs and UI-created JSON, reload Chrome, delete connected nodes, reconnect and click Run | Slot identities and typed links, list order, non-default selection and routing, fresh output after reconnecting, output preservation when a Reroute disconnects during loading |
+| `tests/test_e2e_control_bridge.py` | Load two workflows with a Control Bridge inside one and two subgraphs, click Run | The first prompt is interrupted, the page bypasses the node behind the bridge, in the same subgraph and behind the outer subgraph, and the second prompt runs without that node |
+| `tests/test_e2e_control_bridge.py` | Add a Control Bridge with Stop between Invert Image Colors and Preview Image, click Run with mode off and with mode on | With mode off the node before the bridge does not run and no picture is shown, with mode on it runs and the picture is shown |
+| `tests/test_e2e_image_list_batch.py` | Create image/mask sources and list/batch nodes, Run, native Export/reload, edit the mask; run an empty list alongside an independent output, then connect an image | Displayed pixels/order and native widget compatibility in both restoration modes; empty lists skip the preview without stopping the independent output and recover after connection |
+| `tests/test_e2e_assemble_segs_list.py` | Create two images and two SEGS as lists, both Decompose and both Assemble nodes and SEGSPaste, Run, native Export/reload and Run again | After Decompose (SEGS list) and Assemble (SEGS list) every image gets the SEGS of its own place; after Decompose (SEGS) and Assemble (SEGS) every image gets the last one, as before; nodes and links survive both restoration modes |
 | `tests/test_e2e_widget_catalog.py` | Load the UI-created catalog and pan to each node at 100% zoom | Every registered node exactly once; live widget names, order, and values match the fixed baseline under positional and named restoration |
+| `tests/test_e2e_detailer_hooks.py` | Import seven original hook PNGs, native Export/reload | Hook and consumer widget names/order/typed values and hook wiring survive both restoration modes; unavailable legacy components are not executed |
+| `tests/test_e2e_detailer_advanced_options.py` | Run both UI-created advanced-options tutorials, toggle the cycle option, select a cycle, Export/reload and Run | Distinct cycle outputs, unchanged final-only pixels, tiled normal/inpaint conditioning, correct selection, current previews and preserved widgets/wiring |
 | `tests/test_e2e_mask_to_segs.py` | Import a prepared bicubic mask graph, Run, native Export/reload, change the resize widget and Run again | Contour pixels match an explicit clamp reference; saved widget names/order/values survive both restoration modes; changed inputs produce uncached mask outputs |
 | `tests/test_e2e_mask_tutorials.py` | Load original tutorial PNG/JSON files, native Export and reload | MaskToSEGS widget names/order/values survive both restoration modes, including the default contour_fill omitted by older four-value workflows |
 | `tests/test_e2e_sam_masks.py` | Upload a subject image, import the prepared SAM graph, Run, native Export/import and Run again | Real ViT-B batch count/order/pixels, combined masks and downstream per-SEGS masks match raw SAM predictions for three score regimes; fresh files, browser previews and saved widget mappings survive both restoration modes |
@@ -66,6 +121,62 @@ start servers or edit configuration.
 
 
 ## Prerequisites
+
+Detailer hook CPU regressions use real Impact/ComfyUI code with controlled VAE,
+sampling and external noise/Lama backends. Run separately from wildcard stubs:
+
+```bash
+IMPACT_COMFY_ROOT=/path/to/ComfyUI \
+IMPACT_TUTORIALS_DIR=/path/to/ComfyUI-extension-tutorials \
+python -m pytest tests/test_detailer_hooks.py tests/test_detailer_advanced_options.py tests/test_detailer_vae.py -v
+IMPACT_TUTORIALS_DIR=/path/to/ComfyUI-extension-tutorials \
+IMPACT_E2E_BASE_URL=http://127.0.0.1:18188 \
+python -m pytest tests/test_e2e_detailer_hooks.py -v
+```
+
+`detailer_hook_cases.py` pins the original PNG hashes at tutorial revision
+`ca31a3bae14dbede5366de4904dfedea2697b082`. Saved widget values come from those
+PNGs; names/order and defaults for absent historical controls come from the
+unchanged catalog records. The CPU suite covers denoise/seed schedules,
+noise injection, Unsampler, custom sampler precedence, neutral and nested
+composition, CoreML decode callbacks, Preview, Lama skip behavior and retries.
+Advanced-option tests additionally check per-cycle pixels and decode counts,
+independent samples/masks/batch indices, nested custom sampling policies,
+updated crop inputs for overlapping regions, final-image parity, empty/DUMMY
+paths, and FaceDetailer image/mask and MaskDetailer batch ordering. VAE tests
+verify both inpaint encodes reach the sampler/conditioning with the selected
+policy, independent encode/decode modes and safe overlaps.
+Cycle-aware post-paste hooks check the current cycle and
+final-only state. Default options, including nested combines, preserve
+FaceDetailer's existing segmentation-override policy and output pixels.
+
+The separate `workflow/detailer-advanced-options.json` tutorial was created with
+Chrome node search, widget editing, port dragging, image upload and native Export.
+Its `workflow/detailer-advanced-options.png` reference image embeds that exact
+Export. Load the PNG and upload its linked `images/combination-original.png`;
+the test does not rebuild it or change the historical PNGs or catalog.
+With the example's checkpoint installed and image uploaded, use a `--cache-none`
+test server for actual model execution (ten uncached queues across four cases).
+Four further cases load the hook/selection detail PNGs in both restoration modes
+and check native Export/reload without model execution. All four PNGs must embed
+the corresponding committed JSON verbatim:
+
+```bash
+IMPACT_TUTORIALS_DIR=/path/to/ComfyUI-extension-tutorials \
+IMPACT_E2E_BASE_URL=http://127.0.0.1:18188 \
+python -m pytest tests/test_e2e_detailer_advanced_options.py -v
+```
+
+The test compares the final cycle byte-for-byte with the option disabled,
+checks that the three cycles differ, checks selection of the second image, and
+repeats execution after native reload. VAE, sampler and model are not replaced.
+Each preview is rendered before comparing browser pixels with server images.
+The second native example combines tiled VAE and cycle selection. Its
+cases execute normal conditioning with positional restoration and inpaint
+conditioning with named restoration, using tile 512 / overlap 256 to exercise
+the safe-overlap boundary. Each run and reload is uncached. These SD1.5
+executions validate the processing paths, not a model-quality or peak-memory
+improvement.
 
 For the Node unit commands below, see the shared
 [Node runtime requirement](../tests/README.md#node-unit-tests).
@@ -280,6 +391,31 @@ The inference suite also imports a prepared API workflow with legacy category
 the native UI, and reloads in both restoration modes with identical widget
 names/order/values. This covers a saved alias absent from the current dropdown
 options; the catalog fixtures are unchanged.
+
+Nodes rewritten on the V3 schema are compared with what `/object_info` returned
+for them as V1 nodes, recorded in `tests/v1_node_info.json`: node ID, input
+names, order, types and options, outputs, display name and category. They must
+also still answer the V1 call `Node().doit(...)` that other node packs use:
+
+```bash
+IMPACT_COMFY_ROOT=/path/to/ComfyUI python -m pytest tests/test_v3_nodes.py tests/test_v3_node_runs.py -v
+```
+
+`tests/test_v3_node_runs.py` runs each rewritten node on the inputs of
+`tests/v1_node_run_cases.py`, through ComfyUI's executor and by
+`Node().doit(...)`, and compares a summary of what it returns with
+`tests/v1_node_runs.json`, the summaries of the V1 nodes.
+
+Before rewriting a node, add its record from a server that still runs the V1
+node, add its cases to `tests/v1_node_run_cases.py`, and record them on the
+checkout that still has the V1 node:
+
+```bash
+IMPACT_COMFY_ROOT=/path/to/ComfyUI PYTHONPATH=/path/to/ComfyUI:modules python tests/v1_node_run_cases.py
+```
+
+It records the cases that have no record and refuses a node that is rewritten
+already. Never regenerate a record from the rewritten node.
 
 ## Server setup
 

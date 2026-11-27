@@ -48,7 +48,7 @@ class View_video_combine:
             "required": {
                 "frame_rate": (required["frame_rate"][0], {**required["frame_rate"][1], "default": 24}),
                 "filename_prefix": (required["filename_prefix"][0], {**required["filename_prefix"][1], "default": "video"}),
-                "format": required["format"],
+                "format": (required["format"][0], {**required["format"][1], "default": "video/h265-mp4"}),
                 "save_output": required["save_output"],
             },
             "optional": {

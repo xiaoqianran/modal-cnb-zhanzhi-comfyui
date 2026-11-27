@@ -689,9 +689,16 @@ def _available_workspace(model):
     reclaimable = 0
     seen = set()
     for loaded in manager.loaded_models():
-        patcher = loaded if callable(getattr(loaded, "loaded_size", None)) else loaded.model
+        if loaded is None:
+            continue
+        patcher = loaded if callable(getattr(loaded, "loaded_size", None)) else getattr(loaded, "model", None)
+        if patcher is None:
+            continue
         load_device = getattr(patcher, "load_device", None)
-        identity = id(patcher.model)
+        real_model = getattr(patcher, "model", None)
+        if real_model is None:
+            continue
+        identity = id(real_model)
         if load_device == model.load_device and identity not in seen:
             seen.add(identity)
             size_fn = getattr(patcher, "loaded_size", None)

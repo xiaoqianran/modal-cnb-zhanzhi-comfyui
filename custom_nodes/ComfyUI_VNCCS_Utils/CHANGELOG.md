@@ -1,3 +1,89 @@
+# Version 0.7.8
+
+## Fixes
+
+* **Pose Studio capture sync through SwarmUI.** Fixed a spurious HTTP 413 when proxies forwarded captures or sync error reports as chunked requests without a `Content-Length` header. Sync errors now reach ComfyUI without waiting for the capture timeout. Fixes [#126](https://github.com/AHEKOT/ComfyUI_VNCCS_Utils/issues/126).
+* **Chunked request handling.** The affected Pose Library, runtime cache, UniCanvas, and Prompt Designer endpoints now accept chunked requests within their existing size limits.
+
+# Version 0.7.7
+
+## UniCanvas
+
+* **Qwen Edit 2.1 Turbo preset.** Select the Turbo INT8 ConvRot model from the standard model cards. The preset uses Euler with the Simple scheduler, 8 steps, and CFG 1. Viggle Turbo LoRA is off for this preset.
+* **32-pixel alignment for Qwen Image 2.1.** The generation box resizes in 32-pixel increments. UniCanvas applies **Inference Scale** and rounds the working dimensions to multiples of 32. Canvas crops and pose inputs keep those dimensions through encoding, and sampling uses a separate empty latent at the working size. Additional reference images are scaled independently.
+* **Qwen Image 2.1 background removal.** UniCanvas uses the layer's working dimensions to set the default encoder resolution and creates a separate sampling latent at those dimensions.
+* **Pose Studio LoRA V3.** Generating from a pose layer now automatically uses V3 with both Qwen Edit 2.1 presets.
+* **Updated frontend cache version.** The UniCanvas widget, its module imports, and its standalone theme use the updated build version.
+
+# Version 0.7.6
+
+## 3D Factory
+
+* **Texture and material refinement.** Enable **Refine Textures and Materials** for Pixal3D and TRELLIS.2 meshes. Qwen Image 2.1 Turbo refines rendered views using the source image as an appearance reference, then projects the results into the mesh's UV atlas. Marigold refines roughness and metallic maps while preserving the refined base color. The option is off by default.
+* **Adjustable refinement resolution.** Set **Resolution Scale** from 1.0 to 4.0 MP per view. The default is 4.0 MP. The generator checks for the extra model weights and dependencies when refinement is enabled.
+* **Live refinement preview.** Watch the mesh texture and material maps update in the viewport during generation. The progress panel shows base and refined images for each view and tracks surface coverage.
+* **Pixal3D compatibility.** Supply the refinement step count required by newer ComfyUI versions of MoGeInference.
+
+## Pose Studio
+
+* **Safer Pose Library publishing.** Hugging Face uploads skip unrelated JSON files and their previews. The completion status reports how many JSON files were skipped.
+
+# Version 0.7.5
+
+## Pose Studio
+
+* **Progress for connected images.** Analyzing the `pose_image` input opens the same SAM 3D Body dialog as importing an image file. The dialog shows analysis and capture progress, then closes when the run completes, fails, or is cancelled.
+* **Keep Models Loaded.** Pose Studio reuses SAM 3D Body and BiRefNet throughout an import, including across video frames, and releases the models when the import ends by default. Enable **Keep Models Loaded** in Settings to retain them between runs. Pose Library Creator keeps model retention enabled for its recognition and rendering stages.
+* **Capture frame after SAM analysis.** The yellow capture frame keeps its usual margin in the viewport after applying the recovered camera. Exported images use the recovered projection.
+
+## Security
+
+* **Restricted checkpoint loading.** Updated checkpoint readers in the bundled SAM 3D Body and DINOv3 utilities use PyTorch's `weights_only=True` option.
+* **Read-only Prompt Designer requests.** `HEAD` requests follow the document read path. Edits are saved through `PUT`.
+* **Registry checks.** The source scanner checks for unsafe deserialization, runtime package installation, and write operations on `GET` and `HEAD` routes.
+
+# Version 0.7.4
+
+## Pose Studio
+
+### Whole-Character Editing
+
+* **Pose, Move, and Rotate modes.** Use the viewport gizmo to move a whole character along an axis, across a plane, or freely in the camera plane. Rotate around the pelvis while preserving the joint pose. Click another character in the viewport to select it.
+* **Responsive viewport toolbar.** The centered controls scale with the widget, and the highlight slides between modes. In Move and Rotate, the **World / Local** button appears centered below the mode row and switches between scene and character axes.
+* **Exact transforms.** Enter XYZ position and rotation in the Characters panel or reset them separately. The fields and gizmo update together during edits. Pressing Enter shows the final value after applying position limits. The gizmo is available in Image mode and stays out of captures.
+* **Independent placement per pose.** Each character has its own XYZ position on each pose tab. New tabs start with default positions. Older scenes use their saved shared depth as the starting depth on each tab.
+
+### Camera, Numeric Controls, and Multiple Characters
+
+* **Editable slider values.** Type values directly in controls for body shape, proportions, camera, model rotation, hands, and lighting. The numeric fields share a consistent style and stay in sync with their sliders, including FOV and Distance.
+* **Radar axis controls.** Edit X below the radar and Y along its left edge, with the Y value above it. Both axes support dragging and direct numeric entry, and stay in sync with the radar and viewport.
+* **Move & Rotate All.** Enable the toggle below **Re-center** to move characters together and link the **Model Rotation** controls on the current tab. Group movement preserves relative spacing at position limits. Turn the toggle off to edit characters independently.
+
+### Fixes
+
+* **Undo and Redo.** Grouped transforms restore each character's placement, including its original animation base position. A radar drag ends when the pose changes. Entering a coordinate that cannot move the group preserves Redo.
+* **Gizmo movement and rotation.** Move stops at the first position limit while preserving the drag direction. Rotate uses the last applied angles to avoid sudden jumps between equivalent angle values.
+* **Legacy IK coordinates.** IK targets with coordinates saved as numeric strings follow characters during linked transforms.
+* **Pose Library prompts.** Loading a pose or pose set keeps the current prompt when the incoming pose has no text. Loading a pose with a prompt in Animation updates the animation prompt and preserves the Image tab's prompt.
+
+### Contributors
+
+Thank you to [@IwahanaFuku](https://github.com/IwahanaFuku) for the whole-character Move and Rotate gizmos, World / Local axes, and precise Transform controls incorporated from [PR #114](https://github.com/AHEKOT/ComfyUI_VNCCS_Utils/pull/114).
+
+# Version 0.7.3
+
+## Pose Studio: Camera Controls
+
+* **Adjustable FOV and Distance**: Control the capture camera's vertical field of view (15–75°) and distance (10–250) to compose wide-angle and telephoto shots. Controls update continuously while dragging and support Undo/Redo.
+* **Maintain Subject Size**: Automatically adjust camera distance when changing FOV to keep the subject's apparent size approximately constant while changing perspective.
+* **Align Camera to View**: Capture the current viewport composition. The output frame fits the viewport's width or height according to the selected output proportions, without moving or changing the viewport camera.
+* **Reset Camera**: Return to the standard scene camera with Yaw/Pitch 0°, FOV 30°, and Distance 45, preserving character poses, placement, and scale.
+* **Saved camera settings**: Store the lens and aligned camera view per pose tab, shared across its characters, and retain them in workflows, Pose Library assets, and animation JSON exports. Existing poses without these settings use the original camera defaults.
+
+### Contributors
+
+Thank you to [@IwahanaFuku](https://github.com/IwahanaFuku) for contributing this changes to project! [PR #109](https://github.com/AHEKOT/ComfyUI_VNCCS_Utils/pull/109).
+
 # Version 0.7.2
 
 ## Pose Library Creation, Publishing, and Repository Reliability

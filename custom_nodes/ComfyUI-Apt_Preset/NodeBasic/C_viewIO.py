@@ -467,25 +467,6 @@ class basicIn_OptionalPass:
 class basicIn_Media_Params:
     CATEGORY = "Apt_Preset/IO_Port"
 
-    MODES = (
-        "Hunyuan-Video",
-        "Wan2.x",
-        "LTX-2",
-        "CogVideoX-1.5",
-        "MiniMax-H3",
-        "Image",
-    )
-
-    IMAGE_MODES = {"Image"}
-
-    TEMPORAL_RULES = {
-        "Hunyuan-Video": (4, 1),
-        "Wan2.x": (4, 1),
-        "LTX-2": (8, 1),
-        "CogVideoX-1.5": (8, 1),
-        "MiniMax-H3": (17, 5),
-    }
-
     ASPECT_RATIOS = {
         "1:1（正方形）": (1, 1),
         "2:3（竖版照片）": (2, 3),
@@ -501,9 +482,6 @@ class basicIn_Media_Params:
     def INPUT_TYPES(cls):
         return {
             "required": {
-                "mode": (list(cls.MODES), {
-                    "default": "MiniMax-H3",
-                }),
                 "size_multiple": ("INT", {
                     "default": 32,
                     "min": 4,
@@ -521,25 +499,15 @@ class basicIn_Media_Params:
     RETURN_TYPES = ("INT", "INT", "INT", "FLOAT")
     RETURN_NAMES = ("width", "height", "length", "fps")
     FUNCTION = "calculate"
-    DESCRIPTION = "按模型模式、画面比例、像素量、时长和帧率计算图像或视频基础参数。"
+    DESCRIPTION = "按画面比例、像素量、时长和帧率计算图像或视频基础参数。"
 
-    def calculate(self, mode, size_multiple, aspect_ratio, megapixels, time_s, fps):
+    def calculate(self, size_multiple, aspect_ratio, megapixels, time_s, fps):
         multiple = int(size_multiple)
         ratio_width, ratio_height = self.ASPECT_RATIOS[aspect_ratio]
         scale = math.sqrt(float(megapixels) * 1024 * 1024 / (ratio_width * ratio_height))
         width = max(multiple, round(ratio_width * scale / multiple) * multiple)
         height = max(multiple, round(ratio_height * scale / multiple) * multiple)
-        frame_count = max(1, round(float(time_s) * float(fps)))
-        if mode in self.IMAGE_MODES:
-            length = 1
-        else:
-            temporal_rule = self.TEMPORAL_RULES.get(mode)
-            if temporal_rule is None:
-                length = frame_count
-            else:
-                frame_multiple, frame_offset = temporal_rule
-                frame_count = max(frame_offset, frame_count)
-                length = frame_count + (frame_offset - frame_count % frame_multiple) % frame_multiple
+        length = max(1, round(float(time_s) * float(fps)))
         return width, height, length, float(fps)
 
 
@@ -1668,109 +1636,66 @@ class IO_load_anyimage:
             },
             "optional": {
                 "max_images": ("INT", {"default": 0, "min": 0, "max": 1000, "step": 1}),
-                "Include_keyword": ("STRING", {"default": "", "multiline": False}),
-                "include_subfolders": ("BOOLEAN", {
-                    "default": False,
-                    "tooltip": "是否包含子文件夹中的图片"
-                }),
                 "index": ("INT", {"default": 0, "min": 0, "max": 1000000, "step": 1, "tooltip":"从0开始，0对应第一个元素；负数表示倒数，-1为最后一个元素"}),
             }
         }
-    RETURN_TYPES = ('IMAGE', "STRING", "STRING", 'IMAGE', "STRING", "STRING", "INT", "INT")
-    RETURN_NAMES = ("images", "file_names", "file_paths", "img_index", "name_index", "path_index", "index", "total")
-    OUTPUT_IS_LIST = (True, True, True, False, False, False, False, False)
+    RETURN_TYPES = ('IMAGE', "STRING")
+    RETURN_NAMES = ("img_index", "name_index")
+    OUTPUT_IS_LIST = (False, False)
     FUNCTION = "get_transparent_image"
     CATEGORY = "Apt_Preset/IO_Port"
     
-    def get_transparent_image(self, file_path, remove_extension=False, max_images=0, Include_keyword="", include_subfolders=False, index=0):
+    def get_transparent_image(self, file_path, remove_extension=False, max_images=0, index=0):
+        blank = torch.zeros((1, 64, 64, 4), dtype=torch.float32)
         try:
-            image_list = []
-            file_names = []
-            file_paths = []
-            
             file_path = file_path.strip('"')
-            
+
             if os.path.isdir(file_path):
-                # 收集所有图片文件路径
-                all_image_files = []
-                
-                if include_subfolders:
-                    # 递归搜索子文件夹
-                    for root, dirs, files in os.walk(file_path):
-                        for f in files:
-                            if f.lower().endswith(('.png', '.jpg', '.jpeg', '.webp')):
-                                all_image_files.append(os.path.join(root, f))
-                else:
-                    # 仅搜索当前文件夹
-                    all_image_files = [os.path.join(file_path, f) for f in os.listdir(file_path) 
-                                      if f.lower().endswith(('.png', '.jpg', '.jpeg', '.webp'))]
-                
-                # 关键字过滤
-                if Include_keyword:
-                    all_image_files = [f for f in all_image_files if Include_keyword in os.path.basename(f)]
-                
-                # 排序
+                # 仅收集文件名列表（不做图像解码，固定不递归子目录）
+                all_image_files = [os.path.join(file_path, f) for f in os.listdir(file_path)
+                                  if f.lower().endswith(('.png', '.jpg', '.jpeg', '.webp'))]
+
                 all_image_files.sort()
-                
-                # 限制数量
+
                 if max_images > 0:
                     all_image_files = all_image_files[:max_images]
-                
-                for img_path in all_image_files:
-                    image = Image.open(img_path).convert('RGBA')
-                    
-                    # 直接处理为张量，不调整尺寸
-                    image_np = np.array(image).astype(np.float32) / 255.0
-                    image_tensor = torch.from_numpy(image_np)[None, :, :, :]
-                    image_list.append(image_tensor)
-                    
-                    # 处理文件名，根据remove_extension决定是否移除扩展名
-                    filename = os.path.basename(img_path)
-                    if remove_extension:
-                        file_names.append(os.path.splitext(filename)[0])
-                    else:
-                        file_names.append(filename)
-                    
-                    # 添加完整文件路径
-                    file_paths.append(img_path)
-                
-                if not image_list:
-                    blank = torch.zeros((1, 64, 64, 4), dtype=torch.float32)
-                    return [], [], [], blank, "", "", 0, 0
-                
-                total = len(image_list)
-                # 处理索引
+
+                total = len(all_image_files)
+                if total == 0:
+                    return blank, ""
+
                 if index < 0:
                     safe_index = max(0, total + index)
                 else:
                     safe_index = min(index, total - 1)
-                
-                return image_list, file_names, file_paths, image_list[safe_index], file_names[safe_index], file_paths[safe_index], safe_index, total
+
+                # 只解码索引指向的那一张
+                img_path = all_image_files[safe_index]
+                image = Image.open(img_path).convert('RGBA')
+                image_np = np.array(image).astype(np.float32) / 255.0
+                image_tensor = torch.from_numpy(image_np)[None, :, :, :]
+
+                filename = os.path.basename(img_path)
+                name_out = os.path.splitext(filename)[0] if remove_extension else filename
+
+                return image_tensor, name_out
             else:
                 image = Image.open(file_path)
                 if image is not None:
                     image_rgba = image.convert('RGBA')
-                    
-                    if Include_keyword and Include_keyword not in os.path.basename(file_path):
-                        print(f"文件 {file_path} 不包含关键字 '{Include_keyword}'，跳过加载")
-                        blank = torch.zeros((1, 64, 64, 4), dtype=torch.float32)
-                        return [], [], [], blank, "", "", 0, 0
-                    
+
                     image_np = np.array(image_rgba).astype(np.float32) / 255.0
                     image_tensor = torch.from_numpy(image_np)[None, :, :, :]
-                    
-                    # 处理文件名
+
                     filename = os.path.basename(file_path)
                     if remove_extension:
                         filename = os.path.splitext(filename)[0]
-                    
-                    return [image_tensor], [filename], [file_path], image_tensor, filename, file_path, 0, 1
-            
+
+                    return image_tensor, filename
+
         except Exception as e:
             print(f"出错请重置节点：{e}")
-        blank = torch.zeros((1, 64, 64, 4), dtype=torch.float32)
-        return [], [], [], blank, "", "", 0, 0
-
+        return blank, ""
 
 
 
@@ -1956,7 +1881,7 @@ class IO_save_image:
                 "image": ("IMAGE", ),  # 改为可选输入
                 "file_format": (["png", "webp", "jpg", "tif"],),
                 "output_path": ("STRING", {"default": "./output/Apt", "multiline": False}),
-                "filename_mid": ("STRING", {"default": "Apt"}),
+                "set_filename": ("STRING", {"default": "Apt"}),
 
                 "file_names": ("STRING", {"forceInput": True}),
                 "naming_format": (
@@ -1993,7 +1918,7 @@ class IO_save_image:
     """
 
     @staticmethod
-    def find_highest_numeric_value(directory, filename_mid):
+    def find_highest_numeric_value(directory, set_filename):
         highest_value = -1
         if not os.path.exists(directory):
             return highest_value
@@ -2023,7 +1948,7 @@ class IO_save_image:
         
         return highest_value
 
-    def save_image(self, file_format="png", filename_mid="Apt", output_path="", naming_format="命名+序号", number_digits=5,
+    def save_image(self, file_format="png", set_filename="Apt", output_path="", naming_format="命名+序号", number_digits=5,
                    save_workflow_as_json=False, prompt=None, extra_pnginfo=None, file_names=None, image=None):
 
         if image is None:
@@ -2136,13 +2061,13 @@ class IO_save_image:
                 if naming_format == "序号":
                     output_filename = numbering
                 elif naming_format == "命名+序号":
-                    output_filename = f"{filename_mid}{numbering}"
+                    output_filename = f"{set_filename}{numbering}"
                 elif naming_format == "序号+命名":
-                    output_filename = f"{numbering}{filename_mid}"
+                    output_filename = f"{numbering}{set_filename}"
                 elif naming_format == "命名":
-                    output_filename = filename_mid
+                    output_filename = set_filename
                 else:
-                    output_filename = f"{filename_mid}{numbering}"
+                    output_filename = f"{set_filename}{numbering}"
                 
                 self._save_counter += 1
 
@@ -2176,6 +2101,185 @@ class IO_save_image:
                         json_file_path = os.path.join(out_path, f"{final_filename}.json")
                         with open(json_file_path, 'w') as f:
                             json.dump(workflow, f)
+                except Exception as e:
+                    print(f"Failed to save workflow JSON: {e}")
+
+            time.sleep(0.01)
+
+        return (final_output_filename, final_file_path)
+
+
+
+
+class IO_save_text:
+    def __init__(self):
+        self.type = "output"
+        self._save_counter = None
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+            },
+            "optional": {
+                "text": ("STRING", {"forceInput": True}),
+                "file_format": (["txt", "md"], {"default": "txt"}),
+                "output_path": ("STRING", {"default": "./output/Apt", "multiline": False}),
+                "set_filename": ("STRING", {"default": "Apt"}),
+                "file_names": ("STRING", {"forceInput": True}),
+                "naming_format": (
+                    [
+                        "序号",
+                        "命名+序号",
+                        "序号+命名",
+                        "命名",
+                    ],
+                    {"default": "命名+序号"}
+                ),
+                "number_digits": ("INT", {"default": 5, "min": 1, "max": 10, "step": 1}),
+                "save_workflow_as_json": ("BOOLEAN", {"default": False}),
+            },
+            "hidden": {
+                "prompt": "PROMPT",
+                "extra_pnginfo": "EXTRA_PNGINFO"
+            }
+        }
+
+    RETURN_TYPES = ("STRING", "STRING")
+    RETURN_NAMES = ("filename", "file_path")
+    FUNCTION = "save_text"
+    OUTPUT_NODE = True
+    CATEGORY = "Apt_Preset/IO_Port"
+    DESCRIPTION = """
+    将文本保存为 .txt 或 .md 文件。
+    file_names：可输入单个文件名或用\\n分隔的多个文件名（支持List:前缀及- 引导格式）。
+    若提供，优先按此命名；否则按命名规则生成文件名。
+    """
+
+    def save_text(self, file_format="txt", set_filename="Apt", output_path="", naming_format="命名+序号",
+                  number_digits=5, save_workflow_as_json=False, prompt=None, extra_pnginfo=None,
+                  file_names=None, text=None):
+
+        if text is None or (isinstance(text, str) and text.strip() == ""):
+            return ("", "")
+
+        if isinstance(output_path, str):
+            output_path = output_path.strip()
+            if (output_path.startswith('"') and output_path.endswith('"')) or \
+               (output_path.startswith("'") and output_path.endswith("'")):
+                output_path = output_path[1:-1].strip()
+
+        # 统一为列表处理批量文本
+        if not isinstance(text, list):
+            texts_list = [text]
+        else:
+            texts_list = text
+
+        batch_size = len(texts_list)
+        output_dir = './output'
+        output_paths = []
+
+        if isinstance(output_path, list):
+            if len(output_path) == batch_size:
+                for path in output_path:
+                    path = path.strip()
+                    if (path.startswith('"') and path.endswith('"')) or \
+                       (path.startswith("'") and path.endswith("'")):
+                        path = path[1:-1].strip()
+                    os.makedirs(path, exist_ok=True)
+                output_paths = output_path
+            else:
+                print(f"output_path列表长度({len(output_path)})与文本数量({batch_size})不匹配，使用默认路径")
+                output_paths = [output_dir] * batch_size
+        else:
+            os.makedirs(output_path, exist_ok=True)
+            output_paths = [output_path] * batch_size
+
+        # 解析文件名
+        parsed_file_names = []
+        if file_names is not None:
+            if isinstance(file_names, str):
+                if file_names.startswith("List:") or "\n" in file_names:
+                    lines = file_names.strip().split('\n')
+                    for line in lines:
+                        line = line.strip()
+                        if line == "List:" or line == "":
+                            continue
+                        if line.startswith("- "):
+                            line = line[2:].strip()
+                        if line:
+                            parsed_file_names.append(line)
+                else:
+                    parsed_file_names = [file_names]
+            elif isinstance(file_names, list):
+                parsed_file_names = file_names
+
+        use_original_names = len(parsed_file_names) > 0
+        base_dir = output_paths[0]
+        final_output_filename = ""
+        final_file_path = ""
+
+        if self._save_counter is None:
+            existing_counters = []
+            if os.path.exists(base_dir):
+                for filename in os.listdir(base_dir):
+                    name_part = os.path.splitext(filename)[0]
+                    num_parts = re.findall(r'\d+', name_part)
+                    for num in num_parts:
+                        try:
+                            existing_counters.append(int(num))
+                        except ValueError:
+                            continue
+            self._save_counter = max(existing_counters) + 1 if existing_counters else 1
+
+        for idx, text_content in enumerate(texts_list):
+            out_path = output_paths[idx]
+
+            if use_original_names and idx < len(parsed_file_names):
+                output_filename = os.path.splitext(parsed_file_names[idx])[0]
+            else:
+                numbering = f"{self._save_counter:0{number_digits}d}"
+
+                if naming_format == "序号":
+                    output_filename = numbering
+                elif naming_format == "命名+序号":
+                    output_filename = f"{set_filename}{numbering}"
+                elif naming_format == "序号+命名":
+                    output_filename = f"{numbering}{set_filename}"
+                elif naming_format == "命名":
+                    output_filename = set_filename
+                else:
+                    output_filename = f"{set_filename}{numbering}"
+
+                self._save_counter += 1
+
+            resolved_file_path = os.path.join(out_path, f"{output_filename}.{file_format}")
+
+            final_filename = output_filename
+            if naming_format != "命名":
+                unique_counter = 1
+                while os.path.exists(resolved_file_path):
+                    final_filename = f"{output_filename}_{unique_counter}"
+                    resolved_file_path = os.path.join(out_path, f"{final_filename}.{file_format}")
+                    unique_counter += 1
+                    if unique_counter > 100:
+                        break
+
+            final_output_filename = final_filename
+            final_file_path = os.path.abspath(resolved_file_path)
+
+            # 写文本文件（UTF-8）
+            content = str(text_content) if not isinstance(text_content, str) else text_content
+            with open(resolved_file_path, 'w', encoding='utf-8') as f:
+                f.write(content)
+
+            if save_workflow_as_json:
+                try:
+                    workflow = (extra_pnginfo or {}).get('workflow')
+                    if workflow is not None:
+                        json_file_path = os.path.join(out_path, f"{final_filename}.json")
+                        with open(json_file_path, 'w', encoding='utf-8') as f:
+                            json.dump(workflow, f, ensure_ascii=False)
                 except Exception as e:
                     print(f"Failed to save workflow JSON: {e}")
 
@@ -3974,7 +4078,33 @@ class IO_load_mage(LoadImage):
             files.extend(os.path.relpath(os.path.join(root, filename), input_dir).replace(os.sep, "/") for filename in filenames)
         files = folder_paths.filter_files_content_types(files, ["image"])
         files = sorted(set(files + [f"{filename} [input]" for filename in files]))
-        return {"required": {"image": (files, {"image_upload": True})}}
+        return {"required": {"image": (["None"] + files, {"image_upload": True})}}
+
+    def load_image(self, image):
+        if not image or image == "None":
+            return (None, None)
+        image_path = folder_paths.get_annotated_filepath(image)
+        if not os.path.isfile(image_path):
+            return (None, None)
+        return super().load_image(image)
+
+    @classmethod
+    def IS_CHANGED(cls, image):
+        if not image or image == "None":
+            return None
+        image_path = folder_paths.get_annotated_filepath(image)
+        if not os.path.isfile(image_path):
+            return None
+        return super().IS_CHANGED(image)
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, image):
+        if not image or image == "None":
+            return True
+        image_path = folder_paths.get_annotated_filepath(image)
+        if not os.path.isfile(image_path):
+            return True
+        return super().VALIDATE_INPUTS(image)
 
     CATEGORY = "Apt_Preset/IO_Port"
 

@@ -180,13 +180,13 @@ test("loading a scene-format pose preserves Pose Manager while animations open S
     );
     assert.match(
         dispatchMethod,
-        /data\.pose\?\.type === "pose_set"[\s\S]*this\.loadPoseSetAsset\(data\.pose\)/,
+        /data\.pose\?\.type === "pose_set"[\s\S]*this\.loadPoseSetAsset\(data\.pose, \{ fallbackPrompt: this\.getPosePrompt\(\) \}\)/,
     );
 });
 
 
 test("only explicit pose-set assets replace the Pose Manager pose list", () => {
-    const setStart = poseStudioSource.indexOf("loadPoseSetAsset(asset)");
+    const setStart = poseStudioSource.indexOf("\n    loadPoseSetAsset(asset,");
     const setEnd = poseStudioSource.indexOf("\n    loadAnimationLibraryAsset", setStart);
     const setMethod = poseStudioSource.slice(setStart, setEnd);
     assert.match(setMethod, /this\.poses = sourcePoses\.map/);
@@ -252,7 +252,7 @@ test("Pose Manager keeps the pose image input and gates automatic proportion ana
 
 
 test("Pose Manager SAM input applies proportions without replacing managed poses", () => {
-    const managerStart = poseStudioSource.indexOf("async applySAM3DProportionsToPoseManager(poseData)");
+    const managerStart = poseStudioSource.indexOf("async applySAM3DProportionsToPoseManager(");
     const managerEnd = poseStudioSource.indexOf("\n    applySAM3DMeshOverlayFit", managerStart);
     const managerMethod = poseStudioSource.slice(managerStart, managerEnd);
     assert.match(managerMethod, /manager_auto_analyze_proportions === false/);
@@ -284,9 +284,9 @@ test("Pose Manager SAM input applies proportions without replacing managed poses
     const eventEnd = poseStudioSource.indexOf("\n    },\n\n    async beforeRegisterNodeDef", eventStart);
     const eventMethod = poseStudioSource.slice(eventStart, eventEnd);
     assert.match(eventMethod, /applyMode === "manager_proportions"/);
-    assert.match(eventMethod, /applySAM3DProportionsToPoseManager\(poseData\)/);
+    assert.match(eventMethod, /applySAM3DProportionsToPoseManager\(poseData, modelSessionId\)/);
     assert.match(eventMethod, /widget\.syncToNode\(true, \{[\s\S]*executionCapture: true/);
-    assert.match(eventMethod, /widget\.applySAM3DPoseForCapture\(poseData, assertCurrent\)/);
+    assert.match(eventMethod, /widget\.applySAM3DPoseForCapture\(poseData, assertCurrent, null, modelSessionId\)/);
     const captureMethod = poseStudioSource.slice(poseStudioSource.indexOf("async applySAM3DPoseForCapture("),
         poseStudioSource.indexOf("async applySAM3DProportionsToPoseManager("));
     assert.match(captureMethod, /viewer\.applySAM3DImport\(/, "ordinary Pose Studio import must remain intact");
@@ -531,9 +531,12 @@ test("the original camera positioning widget controls the selected character", (
     const radarStart = poseStudioSource.indexOf("createCameraRadar(section)");
     const radarEnd = poseStudioSource.indexOf("\n    createLightRadar", radarStart);
     const radarMethod = poseStudioSource.slice(radarStart, radarEnd);
-    const yUpdate = radarMethod.indexOf("this.exportParams.cam_offset_y = next.y");
-    const selectedCharacterUpdate = radarMethod.indexOf("this.persistActivePoseCameraParams()", yUpdate);
-    assert.ok(yUpdate >= 0 && selectedCharacterUpdate > yUpdate);
+    assert.match(radarMethod, /this\.applyCharacterPosition\(next\)/);
+
+    const positionStart = poseStudioSource.indexOf("\n    applyCharacterPosition(position,");
+    const positionEnd = poseStudioSource.indexOf("\n    applyPassiveCharacterPlacement(", positionStart);
+    const positionMethod = poseStudioSource.slice(positionStart, positionEnd);
+    assert.match(positionMethod, /this\.exportParams\.cam_offset_y = next\.y;\s*this\.persistActivePoseCameraParams\(\)/);
 });
 
 

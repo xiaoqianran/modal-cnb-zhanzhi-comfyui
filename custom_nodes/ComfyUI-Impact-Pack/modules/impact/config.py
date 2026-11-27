@@ -2,7 +2,7 @@ import configparser
 import logging
 import os
 
-version_code = [8, 30]
+version_code = [9, 3, 1]
 version = f"V{version_code[0]}.{version_code[1]}" + (f'.{version_code[2]}' if len(version_code) > 2 else '')
 
 my_path = os.path.dirname(__file__)
@@ -10,6 +10,17 @@ pack_root = os.path.abspath(os.path.dirname(os.path.dirname(my_path)))
 old_config_path = os.path.join(my_path, "impact-pack.ini")
 config_path = os.path.join(pack_root, "impact-pack.ini")
 latent_letter_path = os.path.join(pack_root, "latent.png")
+
+
+def default_config():
+    return {
+        'sam_editor_cpu': False,
+        'sam_editor_model': 'sam_vit_b_01ec64.pth',
+        'custom_wildcards': os.path.join(pack_root, "custom_wildcards"),
+        'disable_gpu_opencv': True,
+        'gpu_gaussian_blur': False,
+        'wildcard_cache_limit_mb': 50
+    }
 
 
 def write_config():
@@ -32,7 +43,6 @@ def read_config():
         config.read(config_path)
         default_conf = config['default']
 
-        # Strip quotes from custom_wildcards path if present
         custom_wildcards_path = default_conf.get('custom_wildcards', '').strip('\'"')
 
         if not os.path.exists(custom_wildcards_path):
@@ -41,7 +51,6 @@ def read_config():
 
         default_conf['custom_wildcards'] = custom_wildcards_path
 
-        # Parse wildcard_cache_limit_mb with default value of 50MB
         cache_limit_mb = 50
         if 'wildcard_cache_limit_mb' in default_conf:
             try:
@@ -61,14 +70,7 @@ def read_config():
 
     except (FileNotFoundError, KeyError, configparser.Error, ValueError, UnicodeDecodeError, AttributeError):
         logging.exception("[Impact Pack] Failed to read impact-pack.ini — using hardcoded defaults")
-        return {
-            'sam_editor_cpu': False,
-            'sam_editor_model': 'sam_vit_b_01ec64.pth',
-            'custom_wildcards': os.path.join(pack_root, "custom_wildcards"),
-            'disable_gpu_opencv': True,
-            'gpu_gaussian_blur': False,
-            'wildcard_cache_limit_mb': 50
-        }
+        return default_config()
 
 
 cached_config = None
@@ -78,6 +80,13 @@ def get_config():
     global cached_config
 
     if cached_config is None:
-        cached_config = read_config()
+        if os.path.exists(config_path):
+            cached_config = read_config()
+        else:
+            cached_config = default_config()
+            try:
+                write_config()
+            except OSError as e:
+                logging.warning(f"[Impact Pack] Failed to create impact-pack.ini — using hardcoded defaults: {e}")
 
     return cached_config

@@ -1,4 +1,24 @@
 {
+  "IO_Media_Size": {
+        "display_name": "IO_媒体尺寸",
+    "inputs": {
+      "size_mode": {"name": "尺寸模式"},
+      "size_multiple": {"name": "整除倍数"},
+      "target_size": {"name": "目标尺寸"},
+      "megapixels": {"name": "百万像素"},
+      "resolution": {"name": "分辨率"},
+      "aspect_ratio": {"name": "宽高比"},
+      "image": {"name": "图像"},
+      "video": {"name": "视频"}
+
+    },
+    "outputs": {
+      "0": {"name": "图像"},
+      "1": {"name": "视频"},
+      "2": {"name": "宽"},
+      "3": {"name": "高"}
+    }
+  },
   "sum_load_adv": {
     "display_name": "sum_高级加载",
     "inputs": {
@@ -969,12 +989,6 @@
       "context": {
         "name": "context"
       },
-      "model": {
-        "name": "模型"
-      },
-      "clip": {
-        "name": "CLIP"
-      },
       "lora_name_1": {
         "name": "LoRA_1"
       },
@@ -987,12 +1001,9 @@
     },
     "outputs": {
       "0": {
-        "name": "context"
-      },
-      "1": {
         "name": "模型"
       },
-      "2": {
+      "1": {
         "name": "CLIP"
       }
     }
@@ -1211,9 +1222,6 @@
       },
       "denoise": {
         "name": "降噪"
-      },
-      "image_output": {
-        "name": "图像输出"
       },
       "image": {
         "name": "图像"
@@ -4190,8 +4198,8 @@
       "output_path": {
         "name": "输出路径"
       },
-      "filename_mid": {
-        "name": "文件命名"
+      "set_filename": {
+        "name": "命名"
       },
       "naming_format": {
         "name": "命名方式"
@@ -4248,44 +4256,58 @@
       "remove_extension": {
         "name": "移除扩展名"
       },
-      "include_subfolders": {
-        "name": "包含子文件夹"
-      },
       "max_images": {
         "name": "最大图像数量"
       },
       "index": {
         "name": "编号"
-      },      
-      "Include_keyword": {
-        "name": "包含关键词"
       }
     },
     "outputs": {
       "0": {
-        "name": "图像"
-      },
-      "1": {
-        "name": "文件名称"
-      },
-      "2": {
-        "name": "文件路径"
-      },
-      "3": {
         "name": "编号_图像"
       },
-      "4": {
+      "1": {
         "name": "编号_图像名称"
+      }
+    }
+  },
+
+  "IO_save_text": {
+    "display_name": "IO_保存文本",
+    "inputs": {
+      "text": {
+        "name": "文本"
       },
-      "5": {
-        "name": "编号_图像路径"
-      },     
-      "6": {
-        "name": "编号"
+      "file_format": {
+        "name": "文件格式"
       },
-      "7": {
-        "name": "总数"
-      }      
+      "output_path": {
+        "name": "输出路径"
+      },
+      "set_filename": {
+        "name": "命名"
+      },
+      "file_names": {
+        "name": "文件名称"
+      },
+      "naming_format": {
+        "name": "命名方式"
+      },
+      "number_digits": {
+        "name": "序号位数"
+      },
+      "save_workflow_as_json": {
+        "name": "保存工作流"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "文件名"
+      },
+      "1": {
+        "name": "文件路径"
+      }
     }
   },
 
@@ -9292,28 +9314,6 @@
       },
       "2": {
         "name": "文件名"
-      }
-    }
-  },
-  "text_saveText": {
-    "display_name": "text_保存文本",
-    "inputs": {
-      "content": {
-        "name": "内容"
-      },
-      "file_path": {
-        "name": "文件路径"
-      },
-      "file_type": {
-        "name": "文件类型"
-      },
-      "custom_file_name": {
-        "name": "自定义文件名"
-      }
-    },
-    "outputs": {
-      "0": {
-        "name": "状态"
       }
     }
   },

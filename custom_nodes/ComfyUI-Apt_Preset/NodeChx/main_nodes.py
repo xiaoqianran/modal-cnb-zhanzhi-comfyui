@@ -1121,23 +1121,21 @@ class sum_lora:
             "strength_1": ("FLOAT", {"default": 1.0, "min": -100.0, "max": 100.0, "step": 0.01}),
             "enabled_1": ("BOOLEAN", {"default": True}),
         }
-        optional = {"model": ("MODEL",), "clip": ("CLIP",)}
+        optional = {}
         for i in range(2, 21):
             optional[f"lora_name_{i}"] = (loras,)
             optional[f"strength_{i}"] = ("FLOAT", {"default": 1.0, "min": -100.0, "max": 100.0, "step": 0.01})
             optional[f"enabled_{i}"] = ("BOOLEAN", {"default": True})
         return {"required": required, "optional": optional}
 
-    RETURN_TYPES = ("RUN_CONTEXT", "MODEL", "CLIP")
-    RETURN_NAMES = ("context", "model", "clip")
+    RETURN_TYPES = ("MODEL", "CLIP")
+    RETURN_NAMES = ("model", "clip")
     CATEGORY = "Apt_Preset/chx_tool"
     FUNCTION = "load_lora"
 
-    def load_lora(self, context, lora_name_1, strength_1, enabled_1, model=None, clip=None, **kwargs):
-        if model is None:
-            model = context.get("model")
-        if clip is None:
-            clip = context.get("clip")
+    def load_lora(self, context, lora_name_1, strength_1, enabled_1, **kwargs):
+        model = context.get("model")
+        clip = context.get("clip")
 
         loader = LoraLoader()
         for i in range(1, 21):
@@ -1148,8 +1146,7 @@ class sum_lora:
                 continue
             model, clip = loader.load_lora(model, clip, lora_name, strength, strength)
 
-        context = new_context(context, model=model, clip=clip)
-        return (context, model, clip)
+        return (model, clip)
 
 
 
@@ -1759,25 +1756,19 @@ class basic_Ksampler_simple:
                 "context": ("RUN_CONTEXT",),
                 "seed": ("INT", {"default": 0, "min": 0, "max": 0xffffffffffffffff}),
                 "denoise": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "step": 0.01}),
-                "image_output": ([ "Hide", "Preview", "Save", "Hide/Save"], {"default": "Preview"}),
-                                
             },
-            
             "optional": {
                 "image": ("IMAGE",),
             },
-            
-            "hidden": {"prompt": "PROMPT", "extra_pnginfo": "EXTRA_PNGINFO",},
         }
 
     RETURN_TYPES = ("RUN_CONTEXT",  "IMAGE", )
     RETURN_NAMES = ("context",  "image", )
-    OUTPUT_NODE = True
     FUNCTION = "run"
     CATEGORY = "Apt_Preset/chx_ksample"
 
 
-    def run(self,context, seed, denoise, image=None,  prompt=None, image_output=None, extra_pnginfo=None,):
+    def run(self, context, seed, denoise, image=None):
         vae = context.get("vae",None)
         steps = context.get("steps",20)
         cfg = context.get("cfg",8)
@@ -1806,14 +1797,7 @@ class basic_Ksampler_simple:
 
         output_image = VAEDecode().decode(vae, latent)[0]
         context = new_context(context, negative=negative, latent=latent, images=output_image,  )
-        
-        results = easySave(output_image, 'easyPreview', image_output, prompt, extra_pnginfo)
-        if image_output in ("Hide", "Hide/Save"):
-            return {"ui": {},
-                "result": (context, output_image,)}
-            
-        return {"ui": {"images": results},
-                "result": (context, output_image,)}
+        return (context, output_image,)
 
 
 class basic_Ksampler_custom:

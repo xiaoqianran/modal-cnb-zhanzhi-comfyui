@@ -3,6 +3,7 @@ import { api } from "../../../scripts/api.js";
 
 const MAX_IMAGES = 10;
 const NODE_NAME = "QwenImagePromptOptimizer";
+const SKILL_INPUT_NAME = "自定义skill";
 const PROMPT_HEIGHT_PROPERTY = "qwen_prompt_height";
 const MIN_PROMPT_HEIGHT = 64;
 const SEED_WIDGET_NAMES = new Set(["种子值", "seed"]);
@@ -20,8 +21,95 @@ function connected(slot) {
     return slot?.link != null;
 }
 
+function syncSkillInput(node) {
+    if (!node.inputs?.some((input) => input.name === SKILL_INPUT_NAME)) {
+        node.addInput(SKILL_INPUT_NAME, "STRING", { shape: 7 });
+    }
+    const inputs = node.inputs;
+    // New frontends resolve input.link by its current slot index, so capture
+    // link ownership before changing the input order.
+    const links = node.graph?.links;
+    const inputLinks = inputs.map((input) => {
+        const id = input.link;
+        return id == null ? null : (links?.get ? links.get(id) : links?.[id]);
+    });
+    const originalInputs = [...inputs];
+    const skillIndex = inputs.findIndex((input) => input.name === SKILL_INPUT_NAME);
+    const [skill] = inputs.splice(skillIndex, 1);
+    skill.label = "skill";
+    skill.localized_name = "skill";
+    const targetIndex = inputs.findLastIndex((input) => isImageInput(input)) + 1;
+    inputs.splice(targetIndex, 0, skill);
+    const movedLinks = originalInputs.flatMap((input, index) => {
+        const link = inputLinks[index];
+        const target = inputs.indexOf(input);
+        return link && link.target_slot !== target ? [{ link, target }] : [];
+    });
+    // Free the old targets first: the topology store rejects occupied targets
+    // when both skill and a displaced widget input have connections.
+    movedLinks.forEach(({ link }, index) => { link.target_slot = inputs.length + index; });
+    movedLinks.forEach(({ link, target }) => { link.target_slot = target; });
+}
+
 function promptWidget(node) {
     return node.widgets?.find((item) => item.name === "用户提示词" || item.name === "user_prompt");
+}
+
+function installBypassHook() {
+    if (app._goohaiQwenBypassHook) return;
+    const originalGraphToPrompt = app.graphToPrompt;
+    app.graphToPrompt = async function (graph = this.rootGraph || this.graph) {
+        const bypassed = [];
+        function visit(currentGraph, path = []) {
+            for (const node of currentGraph._nodes || []) {
+                const nodePath = [...path, node.id];
+                if ((node.comfyClass === NODE_NAME || node.type === NODE_NAME) && node.mode === 4) {
+                    bypassed.push({ node, id: nodePath.join(":"), widget: promptWidget(node) });
+                }
+                if (node.isSubgraphNode?.()) visit(node.subgraph, nodePath);
+            }
+        }
+        visit(graph);
+        if (!bypassed.length) return originalGraphToPrompt.apply(this, arguments);
+
+        // Serialize real prompt connections instead of ComfyUI's type-based bypass,
+        // which can select skill or an unconnected input. No inference runs here.
+        for (const { node } of bypassed) node.mode = 0;
+        let prompt;
+        try {
+            prompt = await originalGraphToPrompt.call(this, graph);
+        } finally {
+            for (const { node } of bypassed) {
+                if (node.mode === 0) node.mode = 4;
+            }
+        }
+        for (const { id, widget } of bypassed) {
+            const inputs = prompt.output[id]?.inputs;
+            if (!inputs) continue;
+            inputs["用户提示词"] ??= widget?.value ?? "";
+            inputs.goohai_bypass = true;
+            delete inputs[SKILL_INPUT_NAME];
+            for (const name of Object.keys(inputs)) {
+                if (isImageInput({ name })) delete inputs[name];
+            }
+        }
+        // Keep saved workflows in bypass mode; only the API prompt executes
+        // the inexpensive string normalization above the model-loading path.
+        const bypassIds = new Set(bypassed.map(({ node }) => node));
+        function restoreWorkflow(savedGraph, liveGraph) {
+            for (const saved of savedGraph.nodes || []) {
+                const node = liveGraph.getNodeById(saved.id);
+                if (bypassIds.has(node)) saved.mode = 4;
+            }
+            for (const saved of savedGraph.definitions?.subgraphs || []) {
+                const subgraph = liveGraph.subgraphs?.get(saved.id);
+                if (subgraph) restoreWorkflow(saved, subgraph);
+            }
+        }
+        restoreWorkflow(prompt.workflow, graph);
+        return prompt;
+    };
+    app._goohaiQwenBypassHook = true;
 }
 
 function updateSeedWidget(node, seed) {
@@ -271,6 +359,7 @@ function sync(node) {
         slot.label = `图像 ${number + 1}`;
         number += 1;
     }
+    syncSkillInput(node);
     node.setDirtyCanvas?.(true, true);
 }
 
@@ -278,7 +367,25 @@ app.registerExtension({
     name: "goohaitools.qwen_image_prompt_optimizer",
     async beforeRegisterNodeDef(nodeType, nodeData) {
         if (nodeData?.name !== NODE_NAME) return;
+        installBypassHook();
         installQueueSeedHook();
+        const originalConfigureNode = nodeType.prototype.configure;
+        nodeType.prototype.configure = function (config) {
+            // Core may restore all declared image slots and reorder widget inputs.
+            // Keep the saved order before clipboard links reconnect by slot index.
+            const inputNames = config?.inputs?.map((input) => input.name);
+            const result = originalConfigureNode.apply(this, arguments);
+            if (inputNames) {
+                const inputs = new Map(this.inputs.map((input) => [input.name, input]));
+                this.inputs = [
+                    ...inputNames.map((name) => inputs.get(name)).filter(Boolean),
+                    ...this.inputs.filter((input) => !inputNames.includes(input.name) && !isImageInput(input)),
+                ];
+            }
+            this._qwenImageScheduleSync?.();
+            return result;
+        };
+
         const originalCreated = nodeType.prototype.onNodeCreated;
         nodeType.prototype.onNodeCreated = function () {
             originalCreated?.apply(this, arguments);

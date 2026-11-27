@@ -10,7 +10,6 @@ from impact import config, wildcards
 
 
 _LORA_RE = re.compile(r"<lora:([^>]+)>")
-# Keep labels and strength targets from workflows saved by the incoming node.
 _LEGACY_LORA_RE = re.compile(r"<lora:([^:>]+):([\d.]+)\s*>")
 
 
@@ -50,8 +49,6 @@ def parse_linhas_wildcard(caminho):
         (existing if legacy_match else added).append((line.strip(), name))
 
     entries, counts, used = [], {}, set()
-    # Allocate every old label first. Newly supported rows cannot take an old
-    # row's name, duplicate suffix, or position in the original option list.
     for group in (existing, added):
         for line, name in group:
             count = counts.get(name, 0)
@@ -62,6 +59,25 @@ def parse_linhas_wildcard(caminho):
             counts[name] = count + 1
             used.add(label)
             entries.append((label, line, name))
+    return entries
+
+
+_TEXT_LABEL_LENGTH = 60
+
+
+def parse_text_wildcard(caminho):
+    if not caminho:
+        return []
+    entries, used = [], set()
+    for line in wildcards.load_txt_wildcard(caminho):
+        text = line.strip()
+        base = text if len(text) <= _TEXT_LABEL_LENGTH else text[:_TEXT_LABEL_LENGTH - 1].rstrip() + "…"
+        label, count = base, 1
+        while label in used:
+            label = f"{base} ({count})"
+            count += 1
+        used.add(label)
+        entries.append((label, text))
     return entries
 
 
@@ -85,7 +101,6 @@ def entry_with_strength(entry, strength):
 
 
 def resolver_caminho_lora(nome):
-    """Locates the .safetensors (or other supported formats) in the ComfyUI cache, resolving subfolders."""
     if not nome.endswith((".safetensors", ".ckpt", ".pt")):
         nome_com_ext = nome + ".safetensors"
     else:
@@ -93,14 +108,12 @@ def resolver_caminho_lora(nome):
 
     todos_loras = folder_paths.get_filename_list("loras")
 
-    # Attempt 1: Exact match or relative path
     for lora in todos_loras:
         lora_norm = lora.replace("\\", "/")
         nome_norm = nome_com_ext.replace("\\", "/")
         if lora_norm == nome_norm or lora_norm.endswith("/" + nome_norm):
             return lora
 
-    # Attempt 2: Filename only (ignores subfolders)
     nome_basico = os.path.basename(nome_com_ext)
     for lora in todos_loras:
         if os.path.basename(lora) == nome_basico:
@@ -109,10 +122,6 @@ def resolver_caminho_lora(nome):
     return None
 
 def extrair_e_limpar_loras(prompt):
-    """Scans the prompt for <lora:NAME:weight> or <lora:NAME:model_w:clip_w> tags,
-    returning the list of LoRAs to load and cleaning the tags from the text."""
-    # The shared wildcard parser deduplicates tags and accepts different weights.
-    # Keep this node's original repeated-tag and float() semantics.
     if not prompt:
         return [], ""
 
@@ -141,10 +150,8 @@ def extrair_e_limpar_loras(prompt):
 
             loras_extraidos.append((nome_lora, weight_model, weight_clip))
 
-    # Clean the tags from the prompt
     prompt_limpo = re.sub(pattern, "", prompt)
 
-    # Remove duplicate/trailing commas and extra spaces
     prompt_limpo = re.sub(r",\s*,", ",", prompt_limpo)
     prompt_limpo = re.sub(r"\s+", " ", prompt_limpo).strip()
     prompt_limpo = prompt_limpo.strip(",").strip()
@@ -152,10 +159,8 @@ def extrair_e_limpar_loras(prompt):
     return loras_extraidos, prompt_limpo
 
 def aplicar_loras_e_codificar(model, clip, loras_a_aplicar, prompt_limpo):
-    """Loads LoRAs sequentially and encodes the prompt using CLIPTextEncode (supporting BREAK)."""
     loader = nodes.LoraLoader()
 
-    # 1. Load LoRAs onto the model and CLIP
     for nome_lora, w_model, w_clip in loras_a_aplicar:
         caminho_resolvido = resolver_caminho_lora(nome_lora)
         if caminho_resolvido:
@@ -164,7 +169,6 @@ def aplicar_loras_e_codificar(model, clip, loras_a_aplicar, prompt_limpo):
         else:
             logging.warning(f"[Impact Wildcard] WARNING: LoRA '{nome_lora}' could not be found in ComfyUI.")
 
-    # 2. Split by BREAK and encode (for composite conditioning / ImpactWildcardEncode compatibility)
     secoes = [x.strip() for x in prompt_limpo.split("BREAK")]
     secoes = [x for x in secoes if x != ""]
     if not secoes:
@@ -185,7 +189,6 @@ def aplicar_loras_e_codificar(model, clip, loras_a_aplicar, prompt_limpo):
 
 
 def nome_arquivo_limpo(nome, fallback="no_lora"):
-    """Cleans and formats the LoRA filename for safe usage in image saving prefixes."""
     n = nome.replace("\\", "/").split("/")[-1]
     n = re.sub(r'[<>:"/\\|?*\[\],]', "", n)
     n = re.sub(r"\s+", "_", n).strip("_")
@@ -199,14 +202,18 @@ async def get_items_handler(request):
     return web.json_response([entry[0] for entry in entries])
 
 
+@PromptServer.instance.routes.get("/impact/get_text_items")
+async def get_text_items_handler(request):
+    entries = parse_text_wildcard(achar_arquivo_wildcard(f"{request.query.get('category', '')}.txt"))
+    return web.json_response([entry[0] for entry in entries])
+
+
 class LoraWildcardSource:
     @classmethod
     def INPUT_TYPES(cls):
-        # Scan wildcard text files from custom_wildcards directory dynamically
         categorias = listar_categorias_wildcard()
         primeira_categoria = categorias[0] if categorias else "styles"
 
-        # Default fallback to first available category file list
         caminho = achar_arquivo_wildcard(primeira_categoria + ".txt")
         entradas = parse_linhas_wildcard(caminho)
         labels_padrao = [e[0] for e in entradas] or [f"({primeira_categoria}.txt not found)"]
@@ -245,8 +252,6 @@ class LoraWildcardSource:
     def build(self, model, clip, category, lora_wildcard, mode, strength, base_prompt, seed):
         entries = parse_linhas_wildcard(achar_arquivo_wildcard(f"{category}.txt"))
         if mode in ("random", "sequential", "batch") or not any(entry[0] == lora_wildcard for entry in entries):
-            # Extended syntax requires an explicit fixed selection. Keep the
-            # original candidates for saved seeds, batch counts and empty selections.
             entries = [entry for entry in entries if _LEGACY_LORA_RE.search(entry[1])]
         if not entries:
             loras, text = [], base_prompt
@@ -279,3 +284,52 @@ class LoraWildcardSource:
             for output, value in zip(outputs, values):
                 output.append(value)
         return outputs
+
+
+class TextWildcardSource:
+    @classmethod
+    def INPUT_TYPES(cls):
+        categorias = listar_categorias_wildcard()
+        entradas = parse_text_wildcard(achar_arquivo_wildcard(categorias[0] + ".txt"))
+        labels_padrao = [e[0] for e in entradas] or [f"({categorias[0]}.txt not found)"]
+        return {
+            "required": {
+                "category": (categorias,),
+                "text_wildcard": (labels_padrao,),
+                "mode": (["fixed", "random", "sequential", "batch"],),
+                "seed": ("INT", {"default": 0, "min": 0, "max": 0xffffffffffffffff}),
+            },
+        }
+
+    RETURN_TYPES = ("STRING", "STRING")
+    RETURN_NAMES = ("text", "name")
+    OUTPUT_IS_LIST = (True, True)
+    FUNCTION = "build"
+    CATEGORY = "Impact Pack/Wildcard"
+    DESCRIPTION = ("Text wildcard source: fixed / random / sequential / batch. "
+                   "Select a category (wildcard text file) and one of its lines. "
+                   "fixed uses the selected line, sequential uses line (seed mod line count), "
+                   "random picks a line from the seed and batch outputs every line. "
+                   "Wildcard syntax inside a line is processed with the same seed.")
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, category, text_wildcard):
+        return True
+
+    def build(self, category, text_wildcard, mode, seed):
+        entries = parse_text_wildcard(achar_arquivo_wildcard(f"{category}.txt"))
+        if not entries:
+            return ([""], [f"no_{category}"])
+        if mode == "batch":
+            selected = entries
+        elif mode == "random":
+            selected = [random.Random(seed).choice(entries)]
+        elif mode == "sequential":
+            selected = [entries[seed % len(entries)]]
+        else:
+            entry = next((entry for entry in entries if entry[0] == text_wildcard), None)
+            if entry is None:
+                raise ValueError(f"Text wildcard '{text_wildcard}' not found in category '{category}'")
+            selected = [entry]
+        texts = [wildcards.process(text, seed=seed) for _, text in selected]
+        return (texts, [label for label, _ in selected])

@@ -5,7 +5,7 @@ from .nodes.nodes import (
     ConditioningSetMaskAndCombine, ConditioningSetMaskAndCombine3,
     ConditioningSetMaskAndCombine4, ConditioningSetMaskAndCombine5,
     VRAM_Debug, SomethingToString, Sleep, EmptyLatentImagePresets,
-    EmptyLatentImageCustomPresets, WidgetToString, DummyOut, FlipSigmasAdjusted,
+    EmptyLatentImageCustomPresets, WidgetToString, GetWorkflowKJ, DummyOut, FlipSigmasAdjusted,
     CustomSigmas, StringToFloatList, InjectNoiseToLatent, SoundReactive, GenerateNoise,
     StableZero123_BatchSchedule, SV3D_BatchSchedule, Superprompt, CameraPoseVisualizer,
     CheckpointPerturbWeights, DifferentialDiffusionAdvanced, FluxBlockLoraSelect,
@@ -73,7 +73,7 @@ from .nodes.model_optimization_nodes import (
     SkipLayerGuidanceWanVideo, CFGZeroStarAndInit, GGUFLoaderKJ, NABLA_AttentionKJ,
     StartRecordCUDAMemoryHistory, EndRecordCUDAMemoryHistory, VisualizeCUDAMemoryHistory,
     ModelMemoryUseReportPatch, ModelMemoryUsageFactorOverride, WanChunkFeedForward,
-    SamplerSelfRefineVideo, PiDColorBiasCorrection, Ideogram4OptimizationsKJ,
+    SamplerSelfRefineVideo, PiDColorBiasCorrection, Ideogram4OptimizationsKJ, SkipDiTBlocksKJ,
 )
 from .nodes.lora_nodes import LoraExtractKJ, LoraReduceRank
 from .nodes.image_transform_node import ImageTransformKJ, BBOXToBoundingBoxKJ
@@ -221,6 +221,7 @@ NODE_CONFIG = {
     #utility
     "StringToFloatList": {"class": StringToFloatList, "name": "String to Float List"},
     "WidgetToString": {"class": WidgetToString, "name": "Widget To String"},
+    "GetWorkflowKJ": {"class": GetWorkflowKJ, "name": "Get Workflow KJ"},
     "SaveStringKJ": {"class": SaveStringKJ, "name": "Save String KJ"},
     "DummyOut": {"class": DummyOut, "name": "Dummy Out"},
     "GetLatentsFromBatchIndexed": {"class": GetLatentsFromBatchIndexed, "name": "Get Latents From Batch Indexed"},
@@ -320,6 +321,7 @@ NODE_CONFIG = {
     "ModelMemoryUsageFactorOverride": {"class": ModelMemoryUsageFactorOverride, "name": "Model Memory Usage Factor Override"},
     "WanChunkFeedForward": {"class": WanChunkFeedForward, "name": "Wan ChunkFeedForward"},
     "Ideogram4OptimizationsKJ": {"class": Ideogram4OptimizationsKJ, "name": "Ideogram4 Optimizations KJ"},
+    "SkipDiTBlocksKJ": {"class": SkipDiTBlocksKJ, "name": "Skip DiT Blocks KJ"},
     "SamplerSelfRefineVideo": {"class": SamplerSelfRefineVideo, "name": "Sampler SelfRefineVideo"},
     "PlaySoundKJ": {"class": PlaySoundKJ, "name": "Play Sound KJ"},
 
@@ -381,11 +383,12 @@ except Exception as e:
 
 #minimax
 try:
-    from .nodes.minimax_nodes import MiniMaxChunkFeedForward, MiniMaxLowVRAMAttention, MiniMaxH3TokenCounter
+    from .nodes.minimax_nodes import MiniMaxChunkFeedForward, MiniMaxLowVRAMAttention, MiniMaxH3TokenCounter, MiniMaxH3PromptWeight
     NODE_CONFIG.update({
     "MiniMaxChunkFeedForward": {"class": MiniMaxChunkFeedForward, "name": "MiniMax H3 ChunkFeedForward"},
     "MiniMaxLowVRAMAttention": {"class": MiniMaxLowVRAMAttention, "name": "MiniMax H3 Low VRAM Attention"},
     "MiniMaxH3TokenCounter": {"class": MiniMaxH3TokenCounter, "name": "MiniMax H3 Token Counter"},
+    "MiniMaxH3PromptWeight": {"class": MiniMaxH3PromptWeight, "name": "MiniMax H3 Prompt Weight"},
     })
 except Exception as e:
     logging.warning(f"KJNodes: MiniMax nodes could not be imported. MiniMax nodes will be unavailable. Error: {e}", exc_info=True)

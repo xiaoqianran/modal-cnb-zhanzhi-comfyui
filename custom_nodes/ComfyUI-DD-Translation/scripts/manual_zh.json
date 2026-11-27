@@ -1,0 +1,429 @@
+{
+  "Text": {
+    "display_name": "文本",
+    "inputs": {
+      "text": {
+        "name": "文本"
+      }
+    }
+  },
+  "Text_Concatenate": {
+    "display_name": "文本拼接"
+  },
+  "Text_Switch": {
+    "display_name": "文本开关",
+    "inputs": {
+      "switch": {
+        "name": "开关"
+      },
+      "text": {
+        "name": "文本"
+      }
+    }
+  },
+  "Text_Translation": {
+    "display_name": "文本翻译",
+    "inputs": {
+      "trans_switch": {
+        "name": "翻译开关"
+      },
+      "trans_text": {
+        "name": "待翻译文本"
+      }
+    }
+  },
+  "Text_Translation_V2": {
+    "display_name": "文本翻译 V2",
+    "inputs": {
+      "trans_switch": {
+        "name": "翻译开关"
+      },
+      "trans_text": {
+        "name": "待翻译文本"
+      },
+      "translator": {
+        "name": "翻译器"
+      },
+      "source_language": {
+        "name": "源语言"
+      },
+      "target_language": {
+        "name": "目标语言"
+      }
+    }
+  },
+  "Text_Translation_V2_Full": {
+    "display_name": "文本翻译 V2（完整版）",
+    "inputs": {
+      "trans_switch": {
+        "name": "翻译开关"
+      },
+      "trans_text": {
+        "name": "待翻译文本"
+      },
+      "translator": {
+        "name": "翻译器"
+      },
+      "source_language": {
+        "name": "源语言"
+      },
+      "target_language": {
+        "name": "目标语言"
+      }
+    }
+  },
+  "LoadImageS3": {
+    "display_name": "S3 加载图像",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      }
+    }
+  },
+  "LoadVideoUploadS3": {
+    "display_name": "S3 上传并加载视频",
+    "inputs": {
+      "video": {
+        "name": "视频"
+      },
+      "force_rate": {
+        "name": "强制帧率"
+      },
+      "custom_width": {
+        "name": "自定义宽度"
+      },
+      "custom_height": {
+        "name": "自定义高度"
+      },
+      "frame_load_cap": {
+        "name": "帧数上限"
+      },
+      "skip_first_frames": {
+        "name": "跳过开头帧"
+      },
+      "select_every_nth": {
+        "name": "每 N 帧取一"
+      },
+      "meta_batch": {
+        "name": "批处理数"
+      },
+      "vae": {
+        "name": "VAE"
+      },
+      "format": {
+        "name": "格式"
+      }
+    }
+  },
+  "SaveImageS3": {
+    "display_name": "S3 保存图像",
+    "inputs": {
+      "images": {
+        "name": "图像"
+      },
+      "filename_prefix": {
+        "name": "文件名前缀"
+      }
+    }
+  },
+  "VideoCombineS3": {
+    "display_name": "S3 视频合成",
+    "inputs": {
+      "images": {
+        "name": "图像"
+      },
+      "frame_rate": {
+        "name": "帧率"
+      },
+      "loop_count": {
+        "name": "循环次数"
+      },
+      "filename_prefix": {
+        "name": "文件名前缀"
+      },
+      "format": {
+        "name": "格式"
+      },
+      "pingpong": {
+        "name": "乒乓循环"
+      },
+      "save_output": {
+        "name": "保存输出"
+      },
+      "audio": {
+        "name": "音频"
+      },
+      "meta_batch": {
+        "name": "批处理数"
+      },
+      "vae": {
+        "name": "VAE"
+      }
+    }
+  },
+  "NvidiaDLSSFrameInterpolation": {
+    "display_name": "NVIDIA DLSS 帧插值",
+    "inputs": {
+      "video": {
+        "name": "视频"
+      },
+      "output_fps": {
+        "name": "输出帧率"
+      },
+      "dlss_engine": {
+        "name": "DLSS 引擎"
+      },
+      "encoding_quality": {
+        "name": "编码质量"
+      },
+      "video_codec": {
+        "name": "视频编码"
+      },
+      "container": {
+        "name": "封装格式"
+      },
+      "rename": {
+        "name": "重命名"
+      },
+      "custom_suffix": {
+        "name": "自定义后缀"
+      },
+      "hdr_mode": {
+        "name": "HDR 模式"
+      }
+    }
+  },
+  "NvidiaDLSSImageUpscale": {
+    "display_name": "NVIDIA DLSS 图像放大",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "upscale_mode": {
+        "name": "放大模式"
+      },
+      "require_neural_upscaling": {
+        "name": "强制神经网络放大"
+      },
+      "nr_preset": {
+        "name": "降噪预设"
+      },
+      "nr_style": {
+        "name": "降噪风格"
+      },
+      "nr_intensity": {
+        "name": "降噪强度"
+      },
+      "local_tone_strength": {
+        "name": "局部色调强度"
+      },
+      "local_structure_strength": {
+        "name": "局部结构强度"
+      },
+      "skin_structure_strength": {
+        "name": "皮肤结构强度"
+      },
+      "automatic_mask": {
+        "name": "自动遮罩"
+      },
+      "dlss_model_preset": {
+        "name": "DLSS 模型预设"
+      },
+      "output_detail_strength": {
+        "name": "输出细节强度"
+      }
+    }
+  },
+  "NvidiaDLSSVideoUpscale": {
+    "display_name": "NVIDIA DLSS 视频放大",
+    "inputs": {
+      "video": {
+        "name": "视频"
+      },
+      "upscale_mode": {
+        "name": "放大模式"
+      },
+      "require_neural_upscaling": {
+        "name": "强制神经网络放大"
+      },
+      "nr_preset": {
+        "name": "降噪预设"
+      },
+      "nr_style": {
+        "name": "降噪风格"
+      },
+      "nr_intensity": {
+        "name": "降噪强度"
+      },
+      "local_tone_strength": {
+        "name": "局部色调强度"
+      },
+      "local_structure_strength": {
+        "name": "局部结构强度"
+      },
+      "skin_structure_strength": {
+        "name": "皮肤结构强度"
+      },
+      "automatic_mask": {
+        "name": "自动遮罩"
+      },
+      "dlss_model_preset": {
+        "name": "DLSS 模型预设"
+      },
+      "encoding_quality": {
+        "name": "编码质量"
+      },
+      "video_codec": {
+        "name": "视频编码"
+      },
+      "container": {
+        "name": "封装格式"
+      },
+      "rename": {
+        "name": "重命名"
+      },
+      "custom_suffix": {
+        "name": "自定义后缀"
+      },
+      "hdr_mode": {
+        "name": "HDR 模式"
+      },
+      "output_detail_strength": {
+        "name": "输出细节强度"
+      }
+    }
+  },
+  "RTXVideoSuperResolution": {
+    "display_name": "RTX 视频超分辨率",
+    "description": "使用 NVIDIA 视频特效对图像进行放大、降噪或去模糊。",
+    "inputs": {
+      "images": {
+        "name": "图像"
+      },
+      "resize_type": {
+        "name": "缩放方式",
+        "options": {
+          "scale by multiplier": "按倍数缩放",
+          "target dimensions": "指定目标尺寸"
+        }
+      },
+      "scale": {
+        "name": "缩放倍数"
+      },
+      "width": {
+        "name": "目标宽度"
+      },
+      "height": {
+        "name": "目标高度"
+      },
+      "quality": {
+        "name": "质量档位",
+        "options": {
+          "BICUBIC": "双三次插值",
+          "LOW": "低",
+          "MEDIUM": "中",
+          "HIGH": "高",
+          "ULTRA": "超高",
+          "DENOISE_LOW": "降噪（低）",
+          "DENOISE_MEDIUM": "降噪（中）",
+          "DENOISE_HIGH": "降噪（高）",
+          "DENOISE_ULTRA": "降噪（超高）",
+          "DEBLUR_LOW": "去模糊（低）",
+          "DEBLUR_MEDIUM": "去模糊（中）",
+          "DEBLUR_HIGH": "去模糊（高）",
+          "DEBLUR_ULTRA": "去模糊（超高）",
+          "HIGHBITRATE_LOW": "高码率（低）",
+          "HIGHBITRATE_MEDIUM": "高码率（中）",
+          "HIGHBITRATE_HIGH": "高码率（高）",
+          "HIGHBITRATE_ULTRA": "高码率（超高）",
+          "STREAMING_MEDIUM": "流式（中）",
+          "STREAMING_ULTRA": "流式（超高）"
+        }
+      },
+      "strength": {
+        "name": "强度"
+      },
+      "image_encoding": {
+        "name": "图像编码",
+        "options": {
+          "8-bit RGB": "8 位 RGB",
+          "10-bit RGB (RGB10A2)": "10 位 RGB（RGB10A2）"
+        }
+      }
+    }
+  },
+  "RTXTrueHDR": {
+    "display_name": "RTX 视频 HDR",
+    "description": "使用 NVIDIA RTX Video HDR 将 SDR 图像转换为 HLG 或 PQ 的 HDR 图像数据。",
+    "inputs": {
+      "images": {
+        "name": "图像"
+      },
+      "contrast": {
+        "name": "对比度"
+      },
+      "saturation": {
+        "name": "饱和度"
+      },
+      "middle_gray": {
+        "name": "中灰基准"
+      },
+      "luminance": {
+        "name": "峰值亮度"
+      },
+      "debanding": {
+        "name": "去色带"
+      },
+      "output_colorspace": {
+        "name": "输出色彩空间",
+        "options": {
+          "HDR": "HDR（HLG）",
+          "HDR PQ": "HDR PQ"
+        }
+      }
+    }
+  },
+  "RTXVideoFrameGeneration": {
+    "display_name": "RTX 视频插帧",
+    "description": "使用 NVIDIA 视频特效生成视频中间帧（插帧 / 慢动作）。",
+    "inputs": {
+      "images": {
+        "name": "图像"
+      },
+      "generation_type": {
+        "name": "生成方式",
+        "options": {
+          "frame rate multiplier": "按帧率倍数",
+          "specific timestep": "指定时间步"
+        }
+      },
+      "multiplier": {
+        "name": "帧率倍数"
+      },
+      "timestep": {
+        "name": "时间步位置"
+      },
+      "mode": {
+        "name": "帧生成模式",
+        "options": {
+          "LOW": "低",
+          "MEDIUM": "中",
+          "HIGH": "高"
+        }
+      },
+      "automatic_shot_change_detection": {
+        "name": "自动检测镜头切换"
+      },
+      "shot_change": {
+        "name": "标记为镜头切换"
+      },
+      "image_encoding": {
+        "name": "图像编码",
+        "options": {
+          "8-bit RGB": "8 位 RGB",
+          "10-bit RGB (RGB10A2)": "10 位 RGB（RGB10A2）"
+        }
+      }
+    }
+  }
+}

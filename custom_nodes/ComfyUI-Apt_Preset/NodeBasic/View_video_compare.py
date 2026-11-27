@@ -95,6 +95,20 @@ def _combine_video(video_a, video_b, direction, split_position):
     return VideoFromComponents(VideoComponents(images=frames, audio=first.audio, frame_rate=first.frame_rate), bit_depth=video_a.get_bit_depth())
 
 
+def _video_output_connected(workflow_prompt, unique_id):
+    if not isinstance(workflow_prompt, dict) or unique_id is None:
+        return False
+    node_id = str(unique_id)
+    for node in workflow_prompt.values():
+        inputs = node.get("inputs") if isinstance(node, dict) else None
+        if not isinstance(inputs, dict):
+            continue
+        for value in inputs.values():
+            if isinstance(value, (list, tuple)) and len(value) == 2 and str(value[0]) == node_id and int(value[1]) == 0:
+                return True
+    return False
+
+
 class View_video_compare:
     @classmethod
     def INPUT_TYPES(cls):
@@ -104,7 +118,7 @@ class View_video_compare:
                 "split_position": ("FLOAT", {"default": 50.0, "min": 0.0, "max": 100.0, "step": 1.0}),
             },
             "optional": {"video_a": ("VIDEO",), "video_b": ("VIDEO",)},
-            "hidden": {"unique_id": "UNIQUE_ID"},
+            "hidden": {"unique_id": "UNIQUE_ID", "workflow_prompt": "PROMPT"},
         }
 
     RETURN_TYPES = ("VIDEO",)
@@ -113,8 +127,13 @@ class View_video_compare:
     CATEGORY = "Apt_Preset/PreView"
     OUTPUT_NODE = True
 
-    def compare(self, direction, unique_id, split_position=50.0, video_a=None, video_b=None):
+    def compare(self, direction, unique_id, split_position=50.0, video_a=None, video_b=None, workflow_prompt=None):
         node_id = re.sub(r"[^A-Za-z0-9_-]", "_", str(unique_id))
+        combined = (
+            _combine_video(video_a, video_b, direction, split_position)
+            if _video_output_connected(workflow_prompt, unique_id)
+            else video_a if video_a is not None else video_b
+        )
         return {
             "ui": {
                 "video_compare": [{
@@ -126,7 +145,7 @@ class View_video_compare:
                     "loop": True,
                 }]
             },
-            "result": (_combine_video(video_a, video_b, direction, split_position),),
+            "result": (combined,),
         }
 
 

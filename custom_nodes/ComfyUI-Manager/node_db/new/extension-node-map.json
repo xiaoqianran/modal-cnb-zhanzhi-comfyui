@@ -120,10 +120,13 @@
     "https://github.com/0xRavenBlack/ComfyUI-OOP": [
         [
             "OOPAnimalNode",
+            "OOPBackgroundNode",
             "OOPClothingNode",
             "OOPEnvironmentNode",
+            "OOPExpressionNode",
             "OOPEyesNode",
             "OOPHairNode",
+            "OOPLightingNode",
             "OOPLocationNode",
             "OOPMouthNode",
             "OOPNode",
@@ -585,6 +588,7 @@
             "1hew_DetectRemoveBGRefine",
             "1hew_DetectRemoveSolidBGUnMult",
             "1hew_DetectYolo",
+            "1hew_FloatMaskAreaRatio",
             "1hew_FloatNumberCompare",
             "1hew_GetFileCount",
             "1hew_ImageAddLabel",
@@ -661,7 +665,7 @@
             "1hew_ListCustomString",
             "1hew_LoadImage",
             "1hew_LoadPS",
-            "1hew_LoadTxt",
+            "1hew_LoadText",
             "1hew_LoadVideo",
             "1hew_LoadVideoToImage",
             "1hew_MaskAlphaClean",
@@ -694,7 +698,7 @@
             "1hew_RangeMapping",
             "1hew_SaveAudio",
             "1hew_SaveImage",
-            "1hew_SaveTxt",
+            "1hew_SaveText",
             "1hew_SaveVideo",
             "1hew_SaveVideoByImage",
             "1hew_SeedreamBBoxToMask",
@@ -720,6 +724,7 @@
             "1hew_TextListToString",
             "1hew_TextPathExtract",
             "1hew_TextPrefixSuffix",
+            "1hew_TextSystemPrompt",
             "1hew_TextToAny",
             "1hew_URLToVideo",
             "1hew_VideoCutGroup",
@@ -1035,6 +1040,7 @@
             "SGD_Step_Every_N",
             "SGD_String_Splitter",
             "SGD_Text_Loader",
+            "SGD_Text_Template",
             "SGD_Video_Loader",
             "SGD_Video_Thumbnail_Grid",
             "SGD_Wildcard_Processor"
@@ -1458,6 +1464,17 @@
             "title_aux": "ComfyUI-DiscordSend"
         }
     ],
+    "https://github.com/AEmotionStudio/ComfyUI-EnhancedLinksandNodes": [
+        [
+            "ELNFail",
+            "ELNMix",
+            "ELNSleep",
+            "Typed"
+        ],
+        {
+            "title_aux": "ComfyUI-EnhancedLinksandNodes \ud83c\udfa8\u2728"
+        }
+    ],
     "https://github.com/AEmotionStudio/ComfyUI-ShaderNoiseKSampler": [
         [
             "AdvancedImageComparer",
@@ -1507,11 +1524,13 @@
             "SAM3DBodyProcessToJson",
             "SAM3DBodyRenderFromPoseAndBodyPresetJson",
             "SAM3DBodySettingBodyPresetJson",
+            "Synthetic",
             "VNCCS_3DFactory",
             "VNCCS_BBox_Extractor",
             "VNCCS_Config",
             "VNCCS_FactoryMask",
             "VNCCS_FactoryRender",
+            "VNCCS_PoseLibraryCreator",
             "VNCCS_PoseStudio",
             "VNCCS_PositionControl",
             "VNCCS_PromptDesigner",
@@ -2173,23 +2192,8 @@
     ],
     "https://github.com/AIWarper/ComfyUI-WarperNodes": [
         [
-            "AspectRatioMatchToBase_Warper",
-            "AspectRatioMatchToStandardResolution_Warper",
-            "AspectRatioResolution_Warper",
-            "CombinePrompts_Warper",
-            "CropAndRestore_Warper",
-            "DWPoseScalerNode_Warper",
-            "FacialPartMaskFromPose_Warper",
-            "FlowVisualizerNode_Warper",
-            "GetBatchByIndex_Warper",
-            "LoadPromptsFromDirectory_Warper",
-            "LoadSinglePromptByIndex_Warper",
-            "MouthMaskFromPose_Warper",
-            "PreprocessForTarget_Warper",
-            "SmartOverlappingBatcher_Warper",
-            "SmartVideoBatcher_Warper",
-            "TextFileIteratorWithInfo_Warper",
-            "TextFileIterator_Warper"
+            "PreviewJPEG_Warper",
+            "SaveJPEG_Warper"
         ],
         {
             "title_aux": "ComfyUI Warper Nodes"
@@ -2681,6 +2685,7 @@
         [
             "AcademiaModelLoader",
             "AcademiaSD_BatchLoader",
+            "AcademiaSD_BeforeAfter",
             "AcademiaSD_Downloader",
             "AcademiaSD_GeminiVision",
             "AcademiaSD_H3RefModCharacter",
@@ -2705,11 +2710,16 @@
             "AcademiaSD_PositivePrompt",
             "AcademiaSD_ProjectPaths",
             "AcademiaSD_PromptEnhancer",
+            "AcademiaSD_RelayVSRLoader",
+            "AcademiaSD_RelayVSRNativeVideo",
+            "AcademiaSD_RelayVSRUpscale",
+            "AcademiaSD_RelayVSRVideoFile",
             "AcademiaSD_Resolution",
             "AcademiaSD_ResolutionCalc",
             "AcademiaSD_ResolutionDisplay",
             "AcademiaSD_SaveAndSend",
             "AcademiaSD_SaveCaption",
+            "AcademiaSD_ScoreViewer",
             "AcademiaSD_SwitchAny",
             "AcademiaSD_TimeCalculator",
             "AcademiaSD_VideoKeyframer",
@@ -3775,6 +3785,7 @@
     "https://github.com/ApexArtist/comfyui-apex-artist": [
         [
             "ApexAudio",
+            "ApexAudioLyrics",
             "ApexBlur",
             "ApexCharacterPrompt",
             "ApexDepthToNormal",
@@ -3782,6 +3793,9 @@
             "ApexJSON",
             "ApexLayerBlend",
             "ApexLoraLoader",
+            "ApexMemoryCleanup",
+            "ApexMusicVideoPlan",
+            "ApexOptionalImages",
             "ApexPromptPreset",
             "ApexSharpen",
             "ApexTimelineCutWindow",
@@ -4063,61 +4077,6 @@
             "title_aux": "Character Face Swap"
         }
     ],
-    "https://github.com/ArtHommage/HommageTools": [
-        [
-            "HTBaseShiftNode",
-            "HTConsoleLoggerNode",
-            "HTConversionNode",
-            "HTDWPoseConstraintNode",
-            "HTDetectionBatchProcessor",
-            "HTDiffusionLoaderMulti",
-            "HTDimensionAnalyzerNode",
-            "HTDimensionFormatterNode",
-            "HTDownsampleNode",
-            "HTDynamicPromptNode",
-            "HTDynamicSwitchNode",
-            "HTFlexibleNode",
-            "HTGeminiImageNode",
-            "HTGeminiNode",
-            "HTImageAdjusterNode",
-            "HTInspectorNode",
-            "HTLayerCollectorNode",
-            "HTLayerExportNode",
-            "HTLevelsNode",
-            "HTMaskDilationNode",
-            "HTMaskValidatorNode",
-            "HTMoireRemovalNode",
-            "HTMultiMaskDilationNode",
-            "HTNodeStateController",
-            "HTNodeUnmuteAll",
-            "HTNullNode",
-            "HTOIDNNode",
-            "HTParameterExtractorNode",
-            "HTPhotoshopBlurNode",
-            "HTRegexNode",
-            "HTResizeNode",
-            "HTResolutionDownsampleNode",
-            "HTResolutionNode",
-            "HTSamplerBridgeNode",
-            "HTSaveImagePlus",
-            "HTScaleByNode",
-            "HTSchedulerBridgeNode",
-            "HTSeedAdvancedNode",
-            "HTSeedNode",
-            "HTSplitterNode",
-            "HTStatusIndicatorNode",
-            "HTSurfaceBlurNode",
-            "HTSwitchNode",
-            "HTTensorInfoNode",
-            "HTTextCleanupNode",
-            "HTTrainingSizeNode",
-            "HTValueMapperNode",
-            "HTWidgetControlNode"
-        ],
-        {
-            "title_aux": "HommageTools for ComfyUI"
-        }
-    ],
     "https://github.com/ArtemKo7v/ComfyUI-Captionator-Qwen35": [
         [
             "CaptionImproverQwen35",
@@ -4306,8 +4265,10 @@
             "ImageResultNode",
             "LoadImageClipboardNode",
             "MergeTextsNode",
+            "TextFileEditorNode",
             "TextareaNode",
-            "VideoResultNode"
+            "VideoResultNode",
+            "VideoToGifNode"
         ],
         {
             "title_aux": "ComfyUI AstroCorp Nodes"
@@ -5868,9 +5829,12 @@
     "https://github.com/BuffMcBigHuge/ComfyUI-Google-AI-Studio": [
         [
             "GoogleAIStudioImageGen",
+            "GoogleAIStudioModelList",
             "GoogleAIStudioMultiSpeakerTTS",
             "GoogleAIStudioTTS",
-            "GoogleAIStudioTextGen"
+            "GoogleAIStudioTextGen",
+            "GoogleAIStudioVideoGen",
+            "GoogleAIStudioVision"
         ],
         {
             "title_aux": "ComfyUI-Google-AI-Studio"
@@ -6174,17 +6138,6 @@
         ],
         {
             "title_aux": "ComfyUI_OmniAvatar"
-        }
-    ],
-    "https://github.com/Candlehead/Candlehead-Comfy-Nodez": [
-        [
-            "AspectToRes",
-            "ImageInfo",
-            "StyleChooser",
-            "TextProcessor"
-        ],
-        {
-            "title_aux": "Candlehead-Comfy-Nodez"
         }
     ],
     "https://github.com/Capacap/ComfyUI-Selective-Sigma-Detailer": [
@@ -8703,6 +8656,8 @@
             "DA_LatentLoader",
             "DA_LoadCheckpointAdvanced",
             "DA_LoadDiffusionModelAdvanced",
+            "DA_MasterRefiner",
+            "DA_RefineTaskNode",
             "DA_SamplerSelectorNode",
             "DA_SchedulerSelectorNode",
             "DA_StepsSelectorNode",
@@ -8755,23 +8710,6 @@
             "title_aux": "DemonAlone-nodes-ComfyUI"
         }
     ],
-    "https://github.com/DemonGatanjieu/Anomalous_Model_Browser": [
-        [
-            "AnomalousTTS_CharacterSpeech",
-            "DetailerForEach",
-            "Genie Speak",
-            "KSampler",
-            "Manager Thing",
-            "Power Lora Loader (rgthree)",
-            "UltralyticsDetectorProvider",
-            "Unused Thing",
-            "easy loraStack",
-            "easy seed"
-        ],
-        {
-            "title_aux": "Anomalous Model Browser"
-        }
-    ],
     "https://github.com/DemonGatanjieu/Anomalous_TTS": [
         [
             "AnomalousTTS_CharacterSpeech"
@@ -8812,6 +8750,12 @@
             "ComfyGotchiNode_DRE",
             "ConditioningInspector",
             "Cosmos3SuperTextToImage_DRE",
+            "Flux23RGBAVAEDecode",
+            "Flux23RGBAVAEDecode_DRE",
+            "Flux23RGBAVAEEncode",
+            "Flux23RGBAVAEEncode_DRE",
+            "Flux23RGBAVAELoader",
+            "Flux23RGBAVAELoader_DRE",
             "Flux3PrompterDRE",
             "Flux3VideoDRE",
             "Flux3VideoUpscaleDRE",
@@ -8880,6 +8824,7 @@
             "DenoMiniMaxH3AccLoader",
             "DenoMiniMaxH3ReferenceImageLoader",
             "DenoMiniMaxH3ReferenceToVideo",
+            "DenoMiniMaxH3TiledSampler",
             "DenoMultiImageLoader",
             "DenoMultiLoraLoader",
             "DenoPromptText",
@@ -9347,6 +9292,15 @@
             "title_aux": "ComfyUI-Venice-API"
         }
     ],
+    "https://github.com/Dragon7108/ComfyUI-MOSSImagePrompt": [
+        [
+            "MOSSImagePrompt",
+            "NeuronSteerMOSSImagePrompt"
+        ],
+        {
+            "title_aux": "ComfyUI-MOSSImagePrompt"
+        }
+    ],
     "https://github.com/Dragon7108/ComfyUI-QuickRatio": [
         [
             "QuickRatio"
@@ -9602,16 +9556,20 @@
     ],
     "https://github.com/DumiFlex/ComfyUI-Wildcard-Pipeline": [
         [
+            "DocsDemoLandscape",
             "WP_Context",
             "WP_ContextInjector",
             "WP_ContextLoop",
             "WP_Debug",
             "WP_ImageFilter",
+            "WP_LabelGrid",
             "WP_ModelInfo",
             "WP_PromptAssembler",
             "WP_PromptCleaner",
             "WP_SeedList",
+            "WP_Toggles",
             "WP_VarToBool",
+            "WP_VarToChoice",
             "WP_VarToFloat",
             "WP_VarToInt"
         ],
@@ -9625,6 +9583,30 @@
         ],
         {
             "title_aux": "ComfyUI Local Wildcards"
+        }
+    ],
+    "https://github.com/E2GO/e2go-comfyui-nodes": [
+        [
+            "ClearConditioningCache",
+            "PowderCacheStats",
+            "PowderCanvas",
+            "PowderCanvasReview",
+            "PowderConditioner",
+            "PowderEnhancerContext",
+            "PowderGridSaver",
+            "PowderImageConditioning",
+            "PowderInpaintSamplerSelect",
+            "PowderLoraLoader",
+            "PowderPromptList",
+            "PowderPromptWildcard",
+            "PowderReferences",
+            "PowderResolution",
+            "PowderSampler",
+            "PowderStyler",
+            "PowderSwitcher"
+        ],
+        {
+            "title_aux": "Powder Nodes"
         }
     ],
     "https://github.com/EMkrtchyan/ComfyUI-NormalsToDepth": [
@@ -10172,6 +10154,7 @@
             "IdentityForgeExpressionSheet",
             "IdentityForgeModifier",
             "IdentityForgeOutfitSheet",
+            "IdentityForgeSceneSheet",
             "IdentityForgeTurnaround",
             "IdentityForgeVaultLoad",
             "IdentityForgeVaultSave"
@@ -12303,8 +12286,22 @@
     "https://github.com/GenorTG/ComfyUI-PromptForge": [
         [
             "PROMPTFORGE_ConfigFinder",
+            "PROMPTFORGE_EmptyLatent",
+            "PROMPTFORGE_FrameInterpolate",
+            "PROMPTFORGE_H3Generate",
+            "PROMPTFORGE_LoadAudio",
+            "PROMPTFORGE_LoadImage",
+            "PROMPTFORGE_LoadVideo",
+            "PROMPTFORGE_Loader",
+            "PROMPTFORGE_LoraLoader",
+            "PROMPTFORGE_MiniMaxDecode",
             "PROMPTFORGE_Model",
-            "PROMPTFORGE_PromptEnhancer"
+            "PROMPTFORGE_PreviewOverride",
+            "PROMPTFORGE_PromptEnhancer",
+            "PROMPTFORGE_QuantizeModel",
+            "PROMPTFORGE_QuantizeTextEncoder",
+            "PROMPTFORGE_Sampler",
+            "PROMPTFORGE_SaveVideo"
         ],
         {
             "title_aux": "ComfyUI-PromptForge"
@@ -12439,8 +12436,10 @@
     "https://github.com/GiusTex/ComfyUI-MoreEfficientSamplers": [
         [
             "CFGFloatListScheduler",
+            "H3TiledSamplerCustomAdvancedEfficient",
             "MultiLoraLoader",
             "MultiLoraLoaderAdvanced",
+            "PadImageGT",
             "SamplerCustomAdvancedEfficient",
             "ScheduledCfgGuider"
         ],
@@ -14164,6 +14163,78 @@
             "title_aux": "comfyui-VarBoard"
         }
     ],
+    "https://github.com/IA-gyz/comfyui-magik-alert": [
+        [
+            "MagikNotification",
+            "MagikPlaySound"
+        ],
+        {
+            "title_aux": "Magik Alert"
+        }
+    ],
+    "https://github.com/IA-gyz/comfyui-magik-basic-nodes": [
+        [
+            "MagikBoolean",
+            "MagikCompare",
+            "MagikFloat",
+            "MagikImageInfo",
+            "MagikLength",
+            "MagikLogic",
+            "MagikMath",
+            "MagikTypeConvert"
+        ],
+        {
+            "title_aux": "Magik Basic Nodes"
+        }
+    ],
+    "https://github.com/IA-gyz/comfyui-magik-booleangate": [
+        [
+            "BooleanGate"
+        ],
+        {
+            "title_aux": "Magik Booleangate"
+        }
+    ],
+    "https://github.com/IA-gyz/comfyui-magik-clone-output": [
+        [
+            "MagikCloneOutput"
+        ],
+        {
+            "title_aux": "Magik Clone Output"
+        }
+    ],
+    "https://github.com/IA-gyz/comfyui-magik-color-correct": [
+        [
+            "MagikColorCorrect"
+        ],
+        {
+            "title_aux": "Magik Color Correct"
+        }
+    ],
+    "https://github.com/IA-gyz/comfyui-magik-color-postpro": [
+        [
+            "MagikColorPostpro"
+        ],
+        {
+            "title_aux": "Magik Color Postpro"
+        }
+    ],
+    "https://github.com/IA-gyz/comfyui-magik-delay": [
+        [
+            "MagikDelay"
+        ],
+        {
+            "title_aux": "Magik Delay"
+        }
+    ],
+    "https://github.com/IA-gyz/comfyui-magik-dropdown": [
+        [
+            "MagikDropdown"
+        ],
+        {
+            "title_aux": "Magik Dropdown"
+        }
+    ],
     "https://github.com/IAMCCS/IAMCCS-nodes": [
         [
             "AIO_Preprocessor",
@@ -14329,6 +14400,7 @@
             "IAMCCS_Drama3GPUEncodeVoice",
             "IAMCCS_Drama3GPUModelLoader",
             "IAMCCS_Drama3GenerateGPU",
+            "IAMCCS_EditaMasterFinish",
             "IAMCCS_FlashVSRPanelBatchPrep",
             "IAMCCS_FlashVSRPanelBatchRestore",
             "IAMCCS_FluxKleinMultiGen",
@@ -15223,6 +15295,15 @@
             "title_aux": "Ranbooru for ComfyUI"
         }
     ],
+    "https://github.com/Iridio/comfyui-iridio-nodes": [
+        [
+            "IridioSequentialPromptFile",
+            "IridioTestPromptOutput"
+        ],
+        {
+            "title_aux": "Iridio Nodes"
+        }
+    ],
     "https://github.com/Irsalistic/comfyui-dam-object-extractor": [
         [
             "DAMObjectNameNode",
@@ -15547,6 +15628,22 @@
         ],
         {
             "title_aux": "NIX ComfyUI Plugin"
+        }
+    ],
+    "https://github.com/JCKPIIIX/ComfyUI-MiniMaxH3-Refine": [
+        [
+            "MiniMaxH3RefineFL2VA"
+        ],
+        {
+            "title_aux": "comfyui-minimax-h3-refine"
+        }
+    ],
+    "https://github.com/JDJoe/ComfyUI-Multy_prompts": [
+        [
+            "PromptBatch"
+        ],
+        {
+            "title_aux": "Multy_prompts"
         }
     ],
     "https://github.com/JEONG-JIWOO/ComfyUI_Eugene_Nodes": [
@@ -15920,6 +16017,8 @@
         [
             "SamplerGridTester",
             "SmartJSONText",
+            "USCGSweepCollect",
+            "USCGSweepCollectVideo",
             "UltimateConfigBuilder",
             "UltimateGridDashboard",
             "UltimateSamplerGrid"
@@ -16110,6 +16209,7 @@
             "CLIPLoader",
             "CLIPTextEncode",
             "CreateVideo",
+            "FlakeAnimCaption",
             "FlakeAnimCombo",
             "FlakeAnimPreset",
             "FlakeAnimPresetCombo",
@@ -16309,17 +16409,6 @@
             "title_aux": "ComfyUI-DrawThingsWrapper"
         }
     ],
-    "https://github.com/JousiaPiha/comfyui-multiprompt-batch": [
-        [
-            "ConditioningBatchStack",
-            "Krea2AttentionMaskPatch",
-            "LatentBatchIndex",
-            "MultiPromptTextEncode"
-        ],
-        {
-            "title_aux": "comfyui-multiprompt-batch"
-        }
-    ],
     "https://github.com/JuPillet/ComfyUI-Bypass-Route-Tools": [
         [
             "BypassRouteController",
@@ -16411,7 +16500,9 @@
             "K3NKImageOverlay",
             "K3NKSaveCompress",
             "K3NKSaveLatentPassThrought",
+            "K3NKSaveVideo",
             "K3NKTextLoaderFromDir",
+            "K3NKVideoConcat",
             "K3NKVideoConcatSimple",
             "K3NKVideoLoaderFromDir"
         ],
@@ -18924,6 +19015,7 @@
             "MNeMiC_LiteralFloat",
             "MNeMiC_LiteralInt",
             "MNeMiC_LiteralString",
+            "MNeMiC_LoadFileFromPath",
             "MNeMiC_LoadImageAdvanced",
             "MNeMiC_LoadImageTemporarily",
             "MNeMiC_LoadImagesFromPath",
@@ -18947,6 +19039,7 @@
             "MNeMiC_StringTextExtractor",
             "MNeMiC_StringTextSplitter",
             "MNeMiC_TiktokenTokenizer",
+            "MNeMiC_VideoCompareDiff",
             "MNeMiC_WildcardProcessor",
             "MNeMiC_WildcardProcessorAdvanced"
         ],
@@ -19231,8 +19324,13 @@
     "https://github.com/Malte0621/hordeai-comfy": [
         [
             "AIHordeImageGenerate",
+            "AIHordeImageSampling",
             "AIHordeLora",
             "AIHordeModelList",
+            "AIHordeModelSelect",
+            "AIHordeTextGenerate",
+            "AIHordeTextModelList",
+            "AIHordeTextSampling",
             "AIHordeTextualInversion"
         ],
         {
@@ -19283,19 +19381,6 @@
         ],
         {
             "title_aux": "m9-prompts-comfyui"
-        }
-    ],
-    "https://github.com/Marigold1122/Chat-Image-Bridge-Node": [
-        [
-            "CatAPIGeminiImage",
-            "ChatImageBridge",
-            "ChatImageBridgeAdvanced",
-            "GPTImage",
-            "GPTImageEdit",
-            "RightCodesGPTImage"
-        ],
-        {
-            "title_aux": "Chat-Image-Bridge-Node"
         }
     ],
     "https://github.com/Mario5Gray/rknn-lcm-client-comfyui": [
@@ -19452,12 +19537,22 @@
             "title_aux": "ComfyUI_Image_Dimension_Scaler"
         }
     ],
+    "https://github.com/MaxNotorio/comfyui-bfc-krea2edit-v2": [
+        [
+            "BFC_Krea2EditGroundedEncodeV2",
+            "BFC_Krea2EditModelPatchV2"
+        ],
+        {
+            "title_aux": "BFC Krea2 Edit V2 (Reference Position)"
+        }
+    ],
     "https://github.com/Maxed-Out-99/ComfyUI-MaxedOut": [
         [
             "BboxDetectorCombinedBatchMXD",
             "CombineVideos_MXD",
             "CreateAndSaveVideoMXD",
             "Crop Image By Mask",
+            "DownscaleImageToTotalPixelsMXD",
             "Extract Workflow From Image MXD",
             "Flux 2 Empty Latent Image",
             "Flux Empty Latent Image",
@@ -19467,12 +19562,19 @@
             "FramesRemoveMXD",
             "Frames_Remove_From_Start_MXD",
             "Frames_Select_StartEnd_MXD",
+            "GIF Stitch MXD",
             "Get Latent Size",
             "GroupVideoFramesMXD",
             "Image Scale To Total Pixels (SDXL Safe)",
             "ImageAndMaskPreviewMXD",
+            "Krea2EditAdvancedMXD",
             "Krea2EditGroundedEncodeMXD",
             "Krea2EditModelPatchMXD",
+            "Krea2ImgEditAdvMXD",
+            "Krea2ImgEditMXD",
+            "Krea2ImgPromptMXD",
+            "Krea2TwoImgEditMXD",
+            "Krea2TwoImgPromptMXD",
             "KreaLayerVarianceMXD",
             "KreaSeedVarianceMXD",
             "LTXKSampler2_MXD",
@@ -19481,6 +19583,7 @@
             "LTX_Image_Scaler_MXD",
             "LatentHalfMasks",
             "LatentPipeUnpack_MXD",
+            "Load GIF MXD",
             "Load Image Batch MXD",
             "Load Video Batch MXD",
             "LoadCheckpointMXD",
@@ -19507,6 +19610,7 @@
             "Resolution Selector Empty Latent",
             "ResolutionSelectorMXD",
             "SDXLResolutionMatcher",
+            "Save GIF MXD",
             "Save Image MXD",
             "SaveCheckpointMXD",
             "SaveImageDatasetMXD",
@@ -20330,6 +20434,9 @@
         [
             "LightX2VConfigCombinerV2",
             "LightX2VConfigCombinerV3",
+            "LightX2VDA3MonoImageSampler",
+            "LightX2VDA3MonoLoader",
+            "LightX2VDA3MonoVideoSampler",
             "LightX2VInferenceConfig",
             "LightX2VInputVideoPath",
             "LightX2VLoRALoader",
@@ -20570,10 +20677,16 @@
             "BatchConditionalText",
             "BatchConditionalTextWeight",
             "Moon_NE_Text_Concatenate",
+            "NTD11BatchMosaic",
+            "NTD11VideoFile",
+            "NTD11VideoMosaic",
             "TextHorizontalToVertical",
             "batch_randoml_text"
         ],
         {
+            "author": "Moon-NE",
+            "description": "Text utilities and NTD11 video mosaic nodes for ComfyUI. Includes weighted random prompts, text concatenation, a video file picker, and folder batch processing.",
+            "title": "MoonNe_Nodes",
             "title_aux": "MoonNe_Nodes"
         }
     ],
@@ -21006,8 +21119,10 @@
     "https://github.com/MzMaXaM/ComfyUi-MzMaXaM": [
         [
             "KSamplerWithVAE",
+            "SelectLatentSize",
             "SelectLatentSize1MP",
             "SelectLatentSize2MP",
+            "SelectLatentSizePlus",
             "TextEncode3in1",
             "UpscaleImageBy1_5x",
             "UpscaleLatentBy1_5x",
@@ -21327,14 +21442,6 @@
             "title_aux": "ComfyUI LLM SDXL Adapter"
         }
     ],
-    "https://github.com/NevetCohen/comfyui-ux-combinatorial": [
-        [
-            "CombinatorialPromptBatch"
-        ],
-        {
-            "title_aux": "comfyui-ux-combinatorial"
-        }
-    ],
     "https://github.com/NewBieAI-Lab/ComfyUI-MltoXml": [
         [
             "MltoXml"
@@ -21499,6 +21606,14 @@
         ],
         {
             "title_aux": "Image Oasis"
+        }
+    ],
+    "https://github.com/NikoDemon80/comfyui-prompt-architect": [
+        [
+            "PromptArchitectNode"
+        ],
+        {
+            "title_aux": "Prompt Architect"
         }
     ],
     "https://github.com/Nikosis/ComfyUI-Nikosis-Nodes": [
@@ -22733,6 +22848,17 @@
             "title_aux": "PROJECT-MAD-NODES"
         }
     ],
+    "https://github.com/PSA-Team-source/comfyui-uberllm": [
+        [
+            "UberLLMImage",
+            "UberLLMImageEdit",
+            "UberLLMImageToVideo",
+            "UberLLMTextToVideo"
+        ],
+        {
+            "title_aux": "comfyui-uberllm"
+        }
+    ],
     "https://github.com/Pablerdo/ComfyUI-MultiCutAndDrag": [
         [
             "BatchImageToMask",
@@ -23130,6 +23256,7 @@
             "PixlStashCheckpointLoader",
             "PixlStashControlNetLoader",
             "PixlStashFaceLikenessGate",
+            "PixlStashLayoutTextEncode",
             "PixlStashLikenessSearch",
             "PixlStashMultiAdapterLoader",
             "PixlStashPictureLikenessGate",
@@ -23275,23 +23402,20 @@
     "https://github.com/PlagueKind/ComfyUI-PlagueKind-Nodes": [
         [
             "H3AdaLNLoRAFix",
+            "H3LoadVideoPath",
             "H3MiniMaxCache",
             "H3SLAAttention",
-            "H3UpscaleSizeLD",
+            "H3SaveVideo",
+            "H3VideoFrames",
+            "H3VideoUpsampler",
+            "H3VideoUpsamplerToFile",
             "H3_refmod_loader",
-            "LTX25ICLoRALoader",
-            "LTX25LatentUpscaleParams",
-            "LTX25ReferenceParams",
-            "LTX25SpatialSplitParams",
-            "LTX25TemporalSplitParams",
-            "LTX25UltimateUpscale",
+            "HTCTiledUpsampler",
+            "HTCUpsampleSettings",
             "LTX_lora_loader",
-            "MMH3LatentUpscaleParams",
-            "MMH3LatentUpscaleWithModelParams",
-            "MMH3SpatialSplitParams",
-            "MMH3TemporalSplitParams",
-            "MMH3UltimateUpscale",
+            "PK_MediaLoader",
             "PK_MiniMaxH3Combined",
+            "PK_MiniMaxH3Image",
             "PlagueKindBundleIn",
             "PlagueKindBundleOut",
             "UnifiedResizeImageMask",
@@ -23392,6 +23516,8 @@
             "FRED_RestoreFaceWithMask",
             "FRED_Save_Text_File",
             "FRED_Simplified_Parameters_Panel",
+            "FRED_TextReplaceList",
+            "FRED_TextReplaceList_Dynamic",
             "FRED_Text_to_XMP",
             "FRED_UNETLoaderWithName",
             "FRED_WildcardConcat_Dynamic"
@@ -24330,6 +24456,14 @@
             "title_aux": "Unified Conditioning Merge (with timestep ranges)"
         }
     ],
+    "https://github.com/RasmonT/comfyui-force-pytorch-attention": [
+        [
+            "ForcePytorchAttention"
+        ],
+        {
+            "title_aux": "Force PyTorch Attention (xformers fix)"
+        }
+    ],
     "https://github.com/Raykosan/ComfyUI_RaykoStudio": [
         [
             "LoadImageRGBA",
@@ -24664,7 +24798,7 @@
     ],
     "https://github.com/RiverSide71/comfyui-image-resize-to-model-resolution": [
         [
-            "Image Resize to Nearest Model Resolution"
+            "Resize to Model Resolution"
         ],
         {
             "title_aux": "riversidenodes"
@@ -25177,7 +25311,8 @@
     ],
     "https://github.com/SOLRICKS/comfyui-solricks": [
         [
-            "VideoAdaptiveAA",
+            "GB10Attn",
+            "SolricksMiniMaxH3Upscaler",
             "VideoCinematicFX",
             "VideoDetailRefiner",
             "VideoTAADLAA"
@@ -25338,7 +25473,9 @@
             "Amage All in One",
             "Amage FPS Converter",
             "Amage STT",
-            "Amage Text"
+            "Amage Text",
+            "Amage Text Converter",
+            "Amage VRAM Cleaner"
         ],
         {
             "title_aux": "ComfyUI-Amage"
@@ -26646,6 +26783,7 @@
             "Krea2SelectiveLoRALoader",
             "LoRALoaderWithAnalysis",
             "LoRALoaderWithAnalysisV2",
+            "MOSSImageSelectiveLoRALoader",
             "MiniMaxH3SelectiveLoRALoader",
             "MusubiFluxKleinLoraTrainer",
             "MusubiQwenImageEditLoraTrainer",
@@ -28057,9 +28195,11 @@
             "StarEasyTextStorage",
             "StarFP16UnetConverter",
             "StarFP8Converter",
+            "StarFaceDetailer",
             "StarFlux2Conditioner",
             "StarFlux2Inpainter",
             "StarFrameFromVideo",
+            "StarGPUCooldown",
             "StarGridCaptionsBatcher",
             "StarGridComposer",
             "StarGridImageBatcher",
@@ -28088,12 +28228,16 @@
             "StarMetadataSaverOption",
             "StarMingUnboundAndShift",
             "StarMinimaxAllInOne",
+            "StarMinimaxAllInOneAdvanced",
+            "StarMinimaxH3ImageInpainter",
             "StarMinimaxH3LoraLoader",
             "StarMinimaxH3LoraMerge",
             "StarMinimaxH3LoraSaver",
             "StarMinimaxLatentUpscaler",
             "StarMinimaxLatentUpscalerOption",
             "StarMinimaxMultirefOption",
+            "StarModelAIOMerge",
+            "StarModelMerge",
             "StarModelPacker",
             "StarMossControl",
             "StarMultiInputsToOne",
@@ -28120,6 +28264,8 @@
             "StarRandomImageLoader",
             "StarRealisticFilmGrain",
             "StarRefModOption",
+            "StarRegionalSampler",
+            "StarRegionalSpatialLoraCanvas",
             "StarSDUpscaleRefinerAdvanced",
             "StarSampler",
             "StarSaveFolderString",
@@ -28138,6 +28284,7 @@
             "StarTextFilter",
             "StarTextInput",
             "StarTiledPiDUpscaler",
+            "StarTiledRelayVSRUpscaler",
             "StarTiledSeedVRUpscaler",
             "StarVAE_LTXV_Load",
             "StarVAE_LTXV_Save",
@@ -28380,6 +28527,7 @@
     ],
     "https://github.com/Stillfront/comfyui-sf-nodes": [
         [
+            "SFBannerResizer",
             "SFClaudeAssetDirector",
             "SFClaudeCode",
             "SFClaudeLibraryBuilder",
@@ -28418,6 +28566,7 @@
             "SFWaveSpeedNanoBananaProTextToImageMulti",
             "SFWaveSpeedNanoBananaProTextToImageUltra",
             "SFWaveSpeedNanoBananaTextToImage",
+            "SFWaveSpeedOutpaintResizer",
             "SFWaveSpeedQwenEdit",
             "SFWaveSpeedQwenEditLora",
             "SFWaveSpeedQwenEditPlus",
@@ -28592,6 +28741,7 @@
             "SupersideFluxKontextMaxMultiImageNode",
             "SupersideFluxProFillNode",
             "SupersideGPTImage25SunburstEditNode",
+            "SupersideGPTImage26SunburstEditNode",
             "SupersideGPTImage2EditNode",
             "SupersideGeminiOmniFlashEditNode",
             "SupersideGrokImagineImageQualityEditNode",
@@ -28619,12 +28769,17 @@
             "SupersidePASDUpscalerNode",
             "SupersidePortraitSectionsNode",
             "SupersidePreviewImageNode",
+            "SupersideProductResearchNode",
+            "SupersideProductSheetAutoNode",
+            "SupersideProductSheetNode",
+            "SupersideProductVideoReferenceNode",
             "SupersidePromptBoxNode",
             "SupersidePromptSlotsNode",
             "SupersidePromptSplitterNode",
             "SupersidePromptVariantsNode",
             "SupersideResizeLongSideNode",
             "SupersideResizeToMatchNode",
+            "SupersideReverseVideoNode",
             "SupersideSAM3RegionSelectorNode",
             "SupersideSaveImageNode",
             "SupersideSceneExclusionMaskNode",
@@ -31178,6 +31333,7 @@
     ],
     "https://github.com/WJLUOXIAO/XB_ToolBox": [
         [
+            "XB_AnyIndexSwitch",
             "XB_AnySwitch",
             "XB_AudioSlicer",
             "XB_AudioSlicerV1",
@@ -31187,6 +31343,9 @@
             "XB_BatchFolderBatchLoader",
             "XB_BatchFolderLoader",
             "XB_BatchImages",
+            "XB_BatchSaveVideo",
+            "XB_BatchVideoMerge",
+            "XB_BatchVideoSlice",
             "XB_BerniniConditioning",
             "XB_BerniniPromptRouter",
             "XB_CLIPNameBroadcaster",
@@ -31227,6 +31386,7 @@
             "XB_LTX23_InfiniteStreamer",
             "XB_ListDispatcher",
             "XB_LoadVideo",
+            "XB_LongVideoVSRUpscale",
             "XB_MSR",
             "XB_MasterParameter",
             "XB_MemoryVisualization",
@@ -31235,6 +31395,7 @@
             "XB_ModelLoaderV3_GGUF",
             "XB_NodeStatusSwitch",
             "XB_PlaySound",
+            "XB_PromptLine",
             "XB_QwenPromptPreset",
             "XB_ReferenceAny",
             "XB_RoleSceneDispatcher",
@@ -31246,6 +31407,7 @@
             "XB_ShenBi",
             "XB_StoryboardSlicer",
             "XB_StringMerge",
+            "XB_Text2ImagePromptPreset",
             "XB_TextEncodeQwenImageEdit",
             "XB_TextEncodeQwenImageEditPlus",
             "XB_TripleLoraLoader",
@@ -33156,6 +33318,7 @@
             "ImageAspectRatio",
             "ImageEditingPresets",
             "ImageFormatConverter",
+            "ImageGridTitle",
             "ImageIndexer",
             "ImagePreviewCompare",
             "ImageRotateTool",
@@ -33767,7 +33930,6 @@
     "https://github.com/adieyal/comfyui-dynamicprompts": [
         [
             "DPCombinatorialGenerator",
-            "DPFeelingLucky",
             "DPJinja",
             "DPMagicPrompt",
             "DPOutput",
@@ -34514,6 +34676,8 @@
     ],
     "https://github.com/aining2022/ComfyUI_Swwan": [
         [
+            "ColorCalibratorBlueBox",
+            "GH_CropRestore",
             "QwenImage21SageAttentionT8"
         ],
         {
@@ -35433,8 +35597,17 @@
             "BFSAnime2RealBerniniConditioning",
             "BFSCropSize",
             "BFSEntitySheet2x2",
+            "BFSFrameLoopEnd",
+            "BFSFrameLoopStart",
             "BFSH3Duet",
             "BFSH3DuetConditioning",
+            "BFSH3ImageAddGuide",
+            "BFSH3ImageAutoCharacterSwapConditioning",
+            "BFSH3ImageCharacterSwapConditioning",
+            "BFSH3ImageCharacterSwapPrompt",
+            "BFSH3ImageSwapComparison",
+            "BFSH3KeyframeConditioning",
+            "BFSH3PDDSurgery",
             "BFSH3SidePanel",
             "BFSH3SidePanelCrop",
             "BFSH3TokenWeightEditor",
@@ -35442,6 +35615,11 @@
             "BFSHeadSwapLoRADebug",
             "BFSHeadSwapMaskedSampler",
             "BFSHeadSwapPasteBack",
+            "BFSKeyframeMarks",
+            "BFSKeyframePlanner",
+            "BFSLoopCollect",
+            "BFSLoopPick",
+            "BFSLoopSlot",
             "BFSLoraSurgery",
             "BFSLoraSurgerySave",
             "BFSMiniMaxH3DownscaledGuide",
@@ -35450,7 +35628,10 @@
             "BFSMiniMaxH3NativeTemporal",
             "BFSMiniMaxH3ReferenceBinding",
             "BFSMiniMaxH3ReferenceToVideoGuideContext",
+            "BFSModelSurgery",
             "BFSMultiRefSheetBuilder",
+            "BFSOptionalReferenceImage",
+            "BFSSegmentPicker",
             "BFSSettingPicture",
             "BFSShotH3Conditioning",
             "BFSShotH3ConditioningSimple",
@@ -35462,7 +35643,12 @@
             "BFSShotSeed",
             "BFSShotUnpack",
             "BFSSigmasPreview",
+            "BFSTrackFromFrame",
             "BFSVideoCompare",
+            "BFSVideoSegmentPicker",
+            "BFSWorkflowLoop",
+            "BFSXYSweep",
+            "BFSXYSweepCollect",
             "EditAnythingPromptFixer",
             "FaceSequenceBatch",
             "FrameRangedFaceLoader",
@@ -36087,6 +36273,15 @@
             "title_aux": "ComfyUI-TextureAlchemy"
         }
     ],
+    "https://github.com/an80sPWNstar/comfyui-h3-image-batch": [
+        [
+            "MiniMaxH3BatchSplit",
+            "MiniMaxH3SplitVideoBatch"
+        ],
+        {
+            "title_aux": "MiniMax H3 Image Batch"
+        }
+    ],
     "https://github.com/an90ray/ComfyUI_RErouter_CustomNodes": [
         [
             "CLIPTextEncode (RE)",
@@ -36465,6 +36660,7 @@
             "Sage_VAESelector",
             "Sage_ViewAnything",
             "Sage_ViewNotes",
+            "Sage_VisualResolutionPicker",
             "Sage_ZeroConditioning"
         ],
         {
@@ -36944,15 +37140,22 @@
     ],
     "https://github.com/ausboss/ComfyUI-AusBoss": [
         [
+            "A",
             "AUSBOSS_NODES_A",
             "AUSBOSS_NODES_AlignImage",
             "AUSBOSS_NODES_Callout",
+            "AUSBOSS_NODES_CalloutTile",
             "AUSBOSS_NODES_ColorMatch",
             "AUSBOSS_NODES_Compare",
             "AUSBOSS_NODES_CropForInpaint",
+            "AUSBOSS_NODES_EditLock",
+            "AUSBOSS_NODES_EditLockRestore",
+            "AUSBOSS_NODES_Extra",
+            "AUSBOSS_NODES_FlashVSRUpscale",
             "AUSBOSS_NODES_Float",
             "AUSBOSS_NODES_FrameInterpolate",
             "AUSBOSS_NODES_FreeMemory",
+            "AUSBOSS_NODES_H3PromptWriter",
             "AUSBOSS_NODES_ImageCropRotatePad",
             "AUSBOSS_NODES_ImageFolder",
             "AUSBOSS_NODES_ImageResize",
@@ -36962,6 +37165,8 @@
             "AUSBOSS_NODES_Krea2OutpaintModelPatch",
             "AUSBOSS_NODES_LaMaInpaint",
             "AUSBOSS_NODES_LayoutBoxes",
+            "AUSBOSS_NODES_LoadAudio",
+            "AUSBOSS_NODES_LoadImage",
             "AUSBOSS_NODES_LoadImagePad",
             "AUSBOSS_NODES_LoadVideo",
             "AUSBOSS_NODES_LoraLoader",
@@ -36970,6 +37175,7 @@
             "AUSBOSS_NODES_MathExpression",
             "AUSBOSS_NODES_MergeBatches",
             "AUSBOSS_NODES_New",
+            "AUSBOSS_NODES_PromptVariations",
             "AUSBOSS_NODES_RealignToSource",
             "AUSBOSS_NODES_RefineMask",
             "AUSBOSS_NODES_Resolution",
@@ -36984,11 +37190,13 @@
             "AUSBOSS_NODES_StepPreview",
             "AUSBOSS_NODES_StitchInpaint",
             "AUSBOSS_NODES_Text",
+            "AUSBOSS_NODES_TextLines",
             "AUSBOSS_NODES_TiledUpscale",
             "AUSBOSS_NODES_TiledUpscaleStitch",
             "AUSBOSS_NODES_VideoCropRotatePad",
             "AUSBOSS_NODES_VideoCropRotatePadClip",
             "AUSBOSS_NODES_WorkflowNote",
+            "AUSBOSS_NODES_WorkflowNoteTile",
             "AUSBOSS_NODES_WorkflowSwitches",
             "LoadBackgroundRemovalModel",
             "RemoveBackground",
@@ -37202,6 +37410,9 @@
             "DOGMAH3DirectorEngineV2",
             "DOGMAH3DirectorStatusV2",
             "DOGMAH3SelectedSampler",
+            "DOGMAHDRCheckpointV1",
+            "DOGMAHDRColorChunkedV1",
+            "DOGMAHDRSaveStreamingV1",
             "DOGMAHarmonizedStitchCrops",
             "DOGMAImageAfterText",
             "DOGMAImageListToBatchV25",
@@ -37443,29 +37654,6 @@
         ],
         {
             "title_aux": "Vaja TextToSpeech Node for ComfyUI"
-        }
-    ],
-    "https://github.com/babydjac/comfyui-grok-prompts": [
-        [
-            "Flux",
-            "PonyXL"
-        ],
-        {
-            "title_aux": "ComfyUI Grok Prompts"
-        }
-    ],
-    "https://github.com/babydjac/comfyui-smart-scaler": [
-        [
-            "AspectRatioAdjuster",
-            "BatchFrameProcessor",
-            "DynamicResolutionSelector",
-            "ImageMetadataExtractor",
-            "SizeParser",
-            "SmartAspectScaler",
-            "WanVideoFrameScaler"
-        ],
-        {
-            "title_aux": "ComfyUI Smart Scaler"
         }
     ],
     "https://github.com/bada-ya/ComfyUI-Bada-Utils": [
@@ -38267,6 +38455,25 @@
             "title_aux": "ComfyUI LoRA Block Weight Loader"
         }
     ],
+    "https://github.com/bi-toru-to/ComfyUI-SweepKit": [
+        [
+            "SweepAllInOne",
+            "SweepCollect",
+            "SweepCombinationExpander",
+            "SweepDedupeCombos",
+            "SweepDimension",
+            "SweepDimensionExtract",
+            "SweepDimensionSelfCombine",
+            "SweepDimensionZip",
+            "SweepFilenameSequencer",
+            "SweepGather",
+            "SweepGridConstructor",
+            "SweepUpsetConstructor"
+        ],
+        {
+            "title_aux": "SweepKit"
+        }
+    ],
     "https://github.com/big-mon/ComfyUI-ResolutionPresets": [
         [
             "ResolutionPresetsSDXL"
@@ -38549,6 +38756,7 @@
     ],
     "https://github.com/blackbossokok/Comfyui-EzFlex-Presets": [
         [
+            "EzFlex-ControlnetPreprocessor",
             "EzFlex-FreeLatent",
             "EzFlex-LoopEnd",
             "EzFlex-LoopStart",
@@ -38557,6 +38765,7 @@
             "EzFlex-MediaOut",
             "EzFlex-MergeList",
             "EzFlex-ModelsCombo",
+            "EzFlex-MotionContext",
             "EzFlex-NodeSwitchGroup",
             "EzFlex-NodeSwitchMaster",
             "EzFlex-ParamPresetControl",
@@ -38564,8 +38773,12 @@
             "EzFlex-PreviewAny",
             "EzFlex-PromptHelper",
             "EzFlex-Reroute",
+            "EzFlex-SegmentPanel",
             "EzFlex-SplitList",
-            "EzFlex-TimeLine"
+            "EzFlex-SplitVideo",
+            "EzFlex-TimeLine",
+            "EzFlex-TimePlan",
+            "EzFlex-VideoComponents"
         ],
         {
             "title_aux": "Comfyui-EzFlex-Presets"
@@ -39317,7 +39530,8 @@
     ],
     "https://github.com/bradsec/ComfyUI_ResolutionSelectorPlus": [
         [
-            "ResolutionSelectorPlus"
+            "ResolutionSelectorPlus",
+            "ResolutionSelectorPlusV2"
         ],
         {
             "title_aux": "ResolutionSelector for ComfyUI"
@@ -40403,33 +40617,6 @@
         ],
         {
             "title_aux": "comfyui_stealth_pnginfo"
-        }
-    ],
-    "https://github.com/catnipglitch/comfyui-genmedia-gemini-api": [
-        [
-            "Gemini25FlashImage",
-            "Gemini31FlashImage",
-            "Gemini3ProImage",
-            "GeminiNode25",
-            "Imagen3TextToImageNode",
-            "Imagen4TextToImageNode",
-            "Lyria2TextToMusicNode",
-            "Placeholder25FlashImage",
-            "Placeholder31FlashImage",
-            "Placeholder3ProImage",
-            "Veo2GcsUriImageToVideoNode",
-            "Veo2ImageToVideoNode",
-            "Veo2TextToVideoNode",
-            "Veo3GcsUriImageToVideoNode",
-            "Veo3ImageToVideoNode",
-            "Veo3ReferenceToVideo",
-            "Veo3TextToVideoNode",
-            "VeoVideoSaveAndPreview",
-            "VeoVideoToVHSNode",
-            "VirtualTryOn"
-        ],
-        {
-            "title_aux": "comfyui-google-genmedia-custom-nodes"
         }
     ],
     "https://github.com/cbpark84/ComfyBridgeIO": [
@@ -42802,9 +42989,11 @@
             "AutogrowPrefixTestNode",
             "BakeAmbientOcclusion",
             "BakeNormalMapFromMesh",
+            "BakeTextureFromViews",
             "BakeTextureFromVoxel",
             "BasicGuider",
             "BasicScheduler",
+            "BatchCameras",
             "BatchImagesMasksLatentsNode",
             "BatchImagesNode",
             "BatchLatentsNode",
@@ -42815,6 +43004,12 @@
             "BetaSamplingScheduler",
             "BlockSparseAttention",
             "BranchNode",
+            "BreezeTextToSpeech",
+            "BreezeVoiceClone",
+            "BreezeVoiceDesign",
+            "BreezeVoiceLocalize",
+            "BreezeVoiceRemix",
+            "BreezeVoiceSelector",
             "BriaAddObject",
             "BriaEraseByText",
             "BriaEraseForeground",
@@ -42934,6 +43129,7 @@
             "CosmosPredict2ImageToVideoLatent",
             "CreateBoundingBoxes",
             "CreateCameraInfo",
+            "CreateCameraOrbit",
             "CreateList",
             "CreateVideo",
             "CropByBBoxes",
@@ -43254,12 +43450,12 @@
             "LtxApi25AudioToVideo",
             "LtxApi25ImageToVideo",
             "LtxApi25TextToVideo",
-            "LumaConceptsNode",
+            "LtxApiVideoAlphaGen",
+            "LtxApiVideoReframe",
+            "LtxApiVideoSdrToHdr",
+            "LtxApiVideoUpscale",
             "LumaImageEditNode2",
-            "LumaImageModifyNode",
-            "LumaImageNode",
             "LumaImageNode2",
-            "LumaImageToVideoNode",
             "LumaRay32ExtendVideoNode",
             "LumaRay32ImageToVideoNode",
             "LumaRay32KeyframeNode",
@@ -43267,8 +43463,6 @@
             "LumaRay32TextToVideoNode",
             "LumaRay32VideoEditNode",
             "LumaRay32VideoReframeNode",
-            "LumaReferenceNode",
-            "LumaVideoNode",
             "MOSSImageControl",
             "MOSSImageLayoutPrompt",
             "MagnificImageRelightNode",
@@ -43305,11 +43499,13 @@
             "MetaMuseImageTextToImageApi",
             "MiniMaxH3AddGuide",
             "MiniMaxH3FunControlNetApply",
+            "MiniMaxH3ImageConditioning",
             "MiniMaxH3ImageToVideo",
             "MiniMaxH3LatentUpscaleWithModel",
             "MiniMaxH3ReferenceToVideo",
             "MiniMaxH3SigmaShift",
             "MiniMaxMusic3TextEncode",
+            "MinimaxH3ImageNode",
             "MinimaxHailuo03ContextIRNode",
             "MinimaxHailuo03FirstLastFrameNode",
             "MinimaxHailuo03MaxCameraControlNode",
@@ -43374,12 +43570,16 @@
             "OpenAIChatConfig",
             "OpenAIChatNode",
             "OpenAIGPTImage1",
+            "OpenAIGPTImageGIFNode",
             "OpenAIGPTImageNodeV2",
+            "OpenAIGPTImageNodeV3",
+            "OpenAIGPTImageSVGNode",
             "OpenAIInputFiles",
             "OpenRouterImageNode",
             "OpenRouterLLMNode",
             "OpticalFlowLoader",
             "OptimalStepsScheduler",
+            "PH3ImageConditioning",
             "PadImageNode",
             "PaintMesh",
             "Painter",
@@ -43393,6 +43593,11 @@
             "PhotoMakerEncode",
             "PhotoMakerLoader",
             "PiDConditioning",
+            "PikaH3FlexReferenceVideoNode",
+            "PikaH3FlexVideoNode",
+            "PikaMusicNode",
+            "PikaSFXNode",
+            "PikaSoundtrackNode",
             "Pixal3DConditioning",
             "Pixal3DMultiViewConditioning",
             "PixverseImageToVideoNode",
@@ -43458,6 +43663,7 @@
             "RegexExtract",
             "RegexMatch",
             "RegexReplace",
+            "RelayVSRConditioning",
             "RemeshMesh",
             "RemoveBackground",
             "RenderMesh",
@@ -43560,6 +43766,8 @@
             "SelectModelDevice",
             "SelectVAEDevice",
             "SelfAttentionGuidance",
+            "SenseNovaConditioning",
+            "SenseNovaInterleaveDecode",
             "SenseNovaSamplingOptions",
             "SetFirstSigma",
             "SetLatentNoiseMask",
@@ -43573,12 +43781,14 @@
             "SkipLayerGuidanceDiTSimple",
             "SkipLayerGuidanceSD3",
             "SolidMask",
+            "SoniloMusic15",
             "SoniloTextToMusic",
             "SoniloVideoToMusic",
             "Source",
             "SplatToFile3D",
             "SplatToMesh",
             "SplitAudioChannels",
+            "SplitImageChannels",
             "SplitImageToTileList",
             "SplitImageWithAlpha",
             "SplitSigmas",
@@ -43612,6 +43822,7 @@
             "TemporalScoreRescaling",
             "Tencent3DPartNode",
             "Tencent3DTextureEditNode",
+            "TencentHyNode",
             "TencentImageToModelNode",
             "TencentModelTo3DUVNode",
             "TencentSmartTopologyNode",
@@ -43682,7 +43893,7 @@
             "TextEncodeQwenImageEdit",
             "TextEncodeQwenImageEditPlus",
             "TextEncodeZImageOmni",
-            "TextGenerate",
+            "TextGenerateV2",
             "TextOverlay",
             "TextProcessingNode",
             "ThresholdMask",
@@ -43733,6 +43944,7 @@
             "UNetSelfAttentionMultiply",
             "UNetTemporalAttentionMultiply",
             "USOStyleReference",
+            "UltraTexConditioning",
             "UnwrapMesh",
             "UpscaleModelLoader",
             "VAEComputeDtype",
@@ -43754,6 +43966,7 @@
             "VOIDWarpedNoise",
             "VOIDWarpedNoiseSource",
             "VPScheduler",
+            "VSRDecode",
             "VaeDecodeShapeTrellis",
             "VaeDecodeStructureTrellis2",
             "VaeDecodeTextureTrellis",
@@ -43768,6 +43981,7 @@
             "Veo3VideoGenerationNode",
             "Video Slice",
             "VideoCrop",
+            "VideoDeflicker",
             "VideoFrameSample",
             "VideoLinearCFGGuidance",
             "VideoRandomTemporalCrop",
@@ -43833,6 +44047,7 @@
             "WanVaceToVideo",
             "WavespeedFlashVSRNode",
             "WavespeedImageUpscaleNode",
+            "WeVisOneDetect",
             "WebcamCapture",
             "WeldVertices",
             "YuE2GenerateABC",
@@ -44845,6 +45060,7 @@
             "D2 Image Stack",
             "D2 KSampler",
             "D2 KSampler(Advanced)",
+            "D2 List Converter",
             "D2 List To String",
             "D2 Load CSV",
             "D2 Load Diffusion Model",
@@ -44925,12 +45141,14 @@
     ],
     "https://github.com/dadoirie/ComfyUI_Dados_Nodes": [
         [
+            "DN_AbstractCollisionNode",
             "DN_Base64ToImageNode",
             "DN_CSVMultiDropDownNode",
             "DN_ImageBatcher",
             "DN_ImageToBase64Node",
             "DN_MemoryStorage",
             "DN_MultilineString",
+            "DN_PoetryClusteringNode",
             "DN_PreviewImage",
             "DN_PythonCode",
             "DN_ReplicateNodeAlpha",
@@ -45151,17 +45369,6 @@
             "title_aux": "ComfyUI ProPainter Nodes"
         }
     ],
-    "https://github.com/danieljanata/ComfyUI-Prompting-System": [
-        [
-            "PS_MetadataCleaner",
-            "PS_MetadataReader",
-            "PS_PromptSaver",
-            "PS_SmartText"
-        ],
-        {
-            "title_aux": "ComfyUI-Prompting-System"
-        }
-    ],
     "https://github.com/danielphingston/ComfyUI-OLED-Auto-Black": [
         [
             "OledAutoBlack"
@@ -45308,6 +45515,9 @@
             "DaSiWaH3ContinuityPublish",
             "DaSiWaH3ContinuitySegmentDecode",
             "DaSiWaH3ContinuitySegmentPrepare",
+            "DaSiWaH3DeropePrepare",
+            "DaSiWaH3DeropeRecover",
+            "DaSiWaH3HiResRegenerate",
             "DaSiWaH3RefModExport",
             "DaSiWaH3TiledUpscale",
             "DaSiWaH3TransitionGuide",
@@ -45707,17 +45917,17 @@
             "title_aux": "comfyui-workflow-prettier"
         }
     ],
-    "https://github.com/deepratna-awale/AutoExpress": [
+    "https://github.com/deepratna-awale/Emotica": [
         [
-            "AutoExpressEditInstructions",
-            "AutoExpressExpressionLoras",
-            "AutoExpressExpressionPrompt",
-            "AutoExpressExpressionPrompts",
-            "AutoExpressSaveExpressions",
-            "AutoExpressSpriteSheet"
+            "EmoticaEditInstructions",
+            "EmoticaExpressionLoras",
+            "EmoticaExpressionPrompt",
+            "EmoticaExpressionPrompts",
+            "EmoticaSaveExpressions",
+            "EmoticaSpriteSheet"
         ],
         {
-            "title_aux": "AutoExpress"
+            "title_aux": "Emotica"
         }
     ],
     "https://github.com/deepsoch/ComfyUI-deepsoch-toolkit": [
@@ -47170,6 +47380,7 @@
             "GrokTextToVideo",
             "GrokVideoEdit",
             "GrokVideoExtend",
+            "ImageGridLoader",
             "JibMixQwenImageNode",
             "KlingElementsNode",
             "KlingO3ImageToVideoNode",
@@ -47197,6 +47408,7 @@
             "OpenAIImageEdit",
             "OpenAIImageGeneration",
             "OpenAIImageResponses",
+            "OpenAISVGGeneration",
             "OpenAISystemInstruction",
             "OpenAITextGeneration",
             "OpenAIVision",
@@ -47241,8 +47453,6 @@
             "SeedreamV5ProLayersNode",
             "SeedreamV5ProNode",
             "UploadImage",
-            "VeoImageToVideo",
-            "VeoTextToVideo",
             "Wan27ImageToVideoNode",
             "Wan27TextToVideoNode",
             "Wan27VideoExtendNode",
@@ -47313,8 +47523,6 @@
     "https://github.com/easygoing0114/ComfyUI-easygoing-nodes": [
         [
             "EasygoingNodes_CLIPSaveQwen",
-            "EasygoingNodes_CLIPScaleDualSDXLBlock",
-            "EasygoingNodes_CLIPScaleQwenBlock",
             "EasygoingNodes_CLIPTextEncodeWithOffload",
             "EasygoingNodes_HDREffectsLabAdjust",
             "EasygoingNodes_ImageAmplify",
@@ -47323,29 +47531,12 @@
             "EasygoingNodes_LoadCheckpointWithNameClean",
             "EasygoingNodes_LoadDiffusionModelWithNameClean",
             "EasygoingNodes_LoadOriginalModel",
-            "EasygoingNodes_ModelMergeHiDream",
-            "EasygoingNodes_ModelMergeZImage",
             "EasygoingNodes_ModelSaveWithOriginal",
-            "EasygoingNodes_ModelScaleErnieImage",
-            "EasygoingNodes_ModelScaleFlux2Klein",
-            "EasygoingNodes_ModelScaleHiDream",
-            "EasygoingNodes_ModelScaleHiDreamO1Image",
-            "EasygoingNodes_ModelScaleKrea2",
-            "EasygoingNodes_ModelScaleMossImage",
-            "EasygoingNodes_ModelScaleQwenImage",
-            "EasygoingNodes_ModelScaleQwenImage2_1",
-            "EasygoingNodes_ModelScaleSDXL",
-            "EasygoingNodes_ModelScaleZImage",
             "EasygoingNodes_SaveImageWithPrompt",
-            "EasygoingNodes_VAEMergeAdd",
-            "EasygoingNodes_VAEMergeSDXLBlock",
             "EasygoingNodes_VAEMergeSimple",
-            "EasygoingNodes_VAEMergeSubtract",
-            "EasygoingNodes_VAEScaleFlux2Block",
-            "EasygoingNodes_VAEScaleFluxBlock",
-            "EasygoingNodes_VAEScaleQwenBlock",
-            "EasygoingNodes_VAEScaleSDXLBlock",
-            "EasygoingNodes_VAEScaleWanVideo"
+            "_ArithNode",
+            "_MergeNode",
+            "_ScaleNode"
         ],
         {
             "title_aux": "ComfyUI-easygoing-nodes"
@@ -47672,6 +47863,7 @@
             "DynamicRefLatentInput",
             "ImageBatcher",
             "OneImageMultiPrompt",
+            "PoseReference",
             "SaveLoadImage",
             "ToggleEmptyLatent",
             "ToggleImageCompare",
@@ -48646,14 +48838,6 @@
         ],
         {
             "title_aux": "ComfyMath"
-        }
-    ],
-    "https://github.com/evrardt/ComfyUI-Spectrum": [
-        [
-            "SpectrumApplyFlux"
-        ],
-        {
-            "title_aux": "ComfyUI-Spectrum"
         }
     ],
     "https://github.com/excelwong/ComfyUI-PromptComposer": [
@@ -50713,6 +50897,8 @@
             "KIE_Flux2_I2I",
             "KIE_GPTImage2_ImageToImage",
             "KIE_GPTImage2_TextToImage",
+            "KIE_GPTImage_ImageToImage",
+            "KIE_GPTImage_TextToImage",
             "KIE_Gemini3Pro_LLM",
             "KIE_GetRemainingCredits",
             "KIE_GridSlice",
@@ -51645,6 +51831,16 @@
             "title_aux": "Janus-Pro ComfyUI Plugin"
         }
     ],
+    "https://github.com/gregory-richard/ComfyUI-Realism": [
+        [
+            "RealisticFilmGrain",
+            "RealisticHalation",
+            "RealisticLens"
+        ],
+        {
+            "title_aux": "Realism"
+        }
+    ],
     "https://github.com/gregory-richard/ComfyUI-WarpPipe": [
         [
             "Dead End",
@@ -51652,8 +51848,10 @@
             "Save Image Civitai",
             "Unwarp",
             "Warp",
+            "Warp Compare",
             "Warp Lora Prompt",
             "Warp Provider",
+            "Warp Send",
             "custom_nodes"
         ],
         {
@@ -52152,6 +52350,14 @@
             "title_aux": "ComfyUI DataBeast"
         }
     ],
+    "https://github.com/hanshs474/ComfyUI-FreeImageToVideo": [
+        [
+            "FreeImageToVideo"
+        ],
+        {
+            "title_aux": "ComfyUI-FreeImageToVideo"
+        }
+    ],
     "https://github.com/hanshs474/ComfyUI-Kavel": [
         [
             "KavelEditImage",
@@ -52178,6 +52384,14 @@
         ],
         {
             "title_aux": "ComfyUI-Veida"
+        }
+    ],
+    "https://github.com/hanshs474/ComfyUI-aigifmaker": [
+        [
+            "AigifmakerTextToGif"
+        ],
+        {
+            "title_aux": "ComfyUI-aigifmaker"
         }
     ],
     "https://github.com/hanshs474/ComfyUI-emaki": [
@@ -52420,28 +52634,26 @@
     ],
     "https://github.com/hben35096/ComfyUI-ReplenishNodes": [
         [
-            "Batch Image Blend",
-            "FLOAT Output",
-            "Fill Alpha",
-            "Get Batch Count",
-            "Image Align",
-            "Image Blend BG",
-            "Integer Output",
-            "Load CLIP Name",
-            "Load Ckpt Name",
-            "Load Lora Name",
-            "Load Sampler Name",
-            "Load Scheduler Name",
-            "Load UNET Name",
-            "Mask Levels Adjust",
-            "Multi Line Text",
-            "Multiple Image Blend",
-            "Multiple Image Blend 2",
-            "Preview Image-JPEG",
-            "Reference Resize",
-            "Seed Output",
-            "To JPEG",
-            "To RGB"
+            "GetBatchCount",
+            "RN_BatchImageAlign",
+            "RN_BatchImageBlend",
+            "RN_ExposureMatch",
+            "RN_FillAlpha",
+            "RN_ImageBlendBG",
+            "RN_IndexToSingleImage",
+            "RN_MaskLevelsAdjust",
+            "RN_MultipleImageBlend",
+            "RN_MultipleImageBlend_2",
+            "RN_PreviewImageLow",
+            "RN_Reference_Resize",
+            "RN_ToJPEG",
+            "RN_ToRGB",
+            "XYLoadCLIPName",
+            "XYLoadCkptName",
+            "XYLoadLoraName",
+            "XYLoadSamplerName",
+            "XYLoadSchedulerName",
+            "XYLoadUNETName"
         ],
         {
             "title_aux": "ComfyUI-ReplenishNodes"
@@ -52493,12 +52705,17 @@
             "OAIAPI_DeveloperRole",
             "OAIAPI_ExtraBody",
             "OAIAPI_FrequencyPenalty",
+            "OAIAPI_LoadMemory",
             "OAIAPI_MaxCompletionTokens",
             "OAIAPI_MaxTokens",
             "OAIAPI_PresencePenalty",
+            "OAIAPI_ReasoningEffort",
+            "OAIAPI_SaveMemory",
             "OAIAPI_Seed",
             "OAIAPI_Temperature",
-            "OAIAPI_TopP"
+            "OAIAPI_TopP",
+            "OAIAPI_TrimHistory",
+            "OAIAPI_UnloadModel"
         ],
         {
             "title_aux": "ComfyUI OpenAI API"
@@ -53736,6 +53953,7 @@
             "HYBS_LoadImagePromptMetadata",
             "HYBS_LoadImagePromptMetadataAdvance",
             "HYBS_LoadLoRA",
+            "HYBS_LoadLoRAStack",
             "HYBS_RandomResolutionSelector",
             "HYBS_ResolutionSelector",
             "HYBS_SeedListGenerator"
@@ -54467,6 +54685,7 @@
     ],
     "https://github.com/ihorpankin/comfyui-colorfix-v3": [
         [
+            "ColorFixPatcher",
             "ControlNetTileApply",
             "FluxControlNetTileApply",
             "FluxMultiControlNetApply",
@@ -55119,6 +55338,16 @@
         ],
         {
             "title_aux": "ComfyUI Nox Prompter"
+        }
+    ],
+    "https://github.com/jamesknightzhou-arch/ComfyUI-ImageToLayers": [
+        [
+            "ImageToLayersAccount",
+            "ImageToLayersDetailed",
+            "ImageToLayersPick"
+        ],
+        {
+            "title_aux": "ComfyUI-ImageToLayers"
         }
     ],
     "https://github.com/jamesstothard/renderzero-comfyui-nodes": [
@@ -55884,6 +56113,89 @@
             "title_aux": "ComfyUI-JH-PixelPro"
         }
     ],
+    "https://github.com/jetthuangai/NH-Nodes": [
+        [
+            "NH_AgnosticImageGenerator",
+            "NH_AnyListSplit",
+            "NH_AnySwitch",
+            "NH_AnySwitchBoolean",
+            "NH_BatchIndex",
+            "NH_BatchMerge",
+            "NH_BodySegment",
+            "NH_BooleanSwitch",
+            "NH_ClipIndex",
+            "NH_Compare",
+            "NH_Counter",
+            "NH_DiffusionModelIndex",
+            "NH_GarmentSegment",
+            "NH_GateSwitch",
+            "NH_IfElse",
+            "NH_ImageCompare",
+            "NH_ImageGridComposite",
+            "NH_ImageLabel",
+            "NH_ImageResizeByUnit",
+            "NH_ImageTile",
+            "NH_ImageUntile",
+            "NH_LargeImageCompare",
+            "NH_LargeImagePreview",
+            "NH_LargePreviewCacheManager",
+            "NH_LayerLayoutComposite",
+            "NH_LayerStackComposite",
+            "NH_ListCreate",
+            "NH_ListFilter",
+            "NH_ListIndex",
+            "NH_LoadImageInfo",
+            "NH_LoadImagesFromFolder",
+            "NH_LoadImagesMatching",
+            "NH_LogicGate",
+            "NH_LoraClipIndex",
+            "NH_LoraModelIndex",
+            "NH_MaskAdvancedMorphology",
+            "NH_MaskAspectRatioMatch",
+            "NH_MaskProperties",
+            "NH_MaskResizeImage",
+            "NH_MaskToBBox",
+            "NH_MathEval",
+            "NH_MultiSliderFloat",
+            "NH_MultiSliderInt",
+            "NH_PackUniversal",
+            "NH_PortraitSegment",
+            "NH_PromptJoin",
+            "NH_PromptScheduler",
+            "NH_PromptTemplate",
+            "NH_RandomChoice",
+            "NH_RatioPresetImageResize",
+            "NH_RegexExtract",
+            "NH_RemoveResizePadding",
+            "NH_RestoreImageGeometry",
+            "NH_SAM3Segment",
+            "NH_SaveImagePath",
+            "NH_SaveLargeImage",
+            "NH_SegsCompose",
+            "NH_SegsPreview",
+            "NH_SegsSelect",
+            "NH_SegsToImpactSEGS",
+            "NH_SegsToMasks",
+            "NH_SimpleFacePaste",
+            "NH_SmartRatioImageResize",
+            "NH_SmartResolutionPicker",
+            "NH_StringOps",
+            "NH_SwitchN",
+            "NH_TextConcatenate",
+            "NH_TextIndex",
+            "NH_TextRandomLine",
+            "NH_TextSplit",
+            "NH_TextSplitLines",
+            "NH_UniversalSliderBuilder",
+            "NH_UnpackUniversal",
+            "NH_VAEIndex",
+            "NH_VTonUltimateProcessor",
+            "NH_ValueMatchIndex"
+        ],
+        {
+            "title_aux": "NH-Nodes"
+        }
+    ],
     "https://github.com/jfcantu/ComfyUI-AutoNotes": [
         [
             "AutoNotesNode"
@@ -56319,7 +56631,8 @@
     "https://github.com/jnxmx/ComfyUI_HuggingFace_Downloader": [
         [
             "Hugging Face Download Folder",
-            "Hugging Face Download Model"
+            "Hugging Face Download Model",
+            "LoadLoraModel"
         ],
         {
             "title_aux": "ComfyUI_HuggingFace_Downloader"
@@ -57434,19 +57747,6 @@
             "title_aux": "ComfyUI-text-file-util"
         }
     ],
-    "https://github.com/kallama/comfyui_epub_tts": [
-        [
-            "AddSilenceToAudioBatch",
-            "AudioConcatenateWithSilence",
-            "CombineAudioToSingle",
-            "EPUBChapterSplitter",
-            "LoadEPUB",
-            "PreviewEPUB"
-        ],
-        {
-            "title_aux": "comfyui_epub_tts"
-        }
-    ],
     "https://github.com/kambara/ComfyUI-PromptPalette": [
         [
             "PromptPalette"
@@ -57907,6 +58207,15 @@
         ],
         {
             "title_aux": "ComfyUI-LiveChatStream"
+        }
+    ],
+    "https://github.com/ketle-man/ComfyUI-VRM-Pose-Studio": [
+        [
+            "VPS_LoadRender",
+            "VPS_SendToStudio"
+        ],
+        {
+            "title_aux": "VRM Pose Studio"
         }
     ],
     "https://github.com/ketle-man/PSD-Figure-Creator": [
@@ -58586,6 +58895,7 @@
             "MergeImageChannels",
             "MiniMaxChunkFeedForward",
             "MiniMaxH3MemoryEfficientSageAttentionPatch",
+            "MiniMaxH3PromptWeight",
             "MiniMaxH3TokenCounter",
             "MiniMaxLowVRAMAttention",
             "ModelMemoryUsageFactorOverride",
@@ -59137,7 +59447,11 @@
     ],
     "https://github.com/killertofu86/ComfyUI-DukeStereo": [
         [
-            "Duke Stereo Video"
+            "Duke DA3 Directory Queue",
+            "Duke DA3 Prepare Sequence",
+            "Duke Stereo Prepared Sequence",
+            "Duke Stereo Video",
+            "Duke Stereo Video Batch"
         ],
         {
             "title_aux": "ComfyUI-DukeStereo"
@@ -62222,6 +62536,7 @@
             "AUNShowAnyMulti",
             "AUNShowTextWithTitle",
             "AUNSingleLabelSwitch",
+            "AUNSplitBundle",
             "AUNStringListBuilder",
             "AUNStringListIndex",
             "AUNStrip",
@@ -62235,6 +62550,7 @@
             "AUNWan22MoE",
             "AUNWidgetConfig",
             "AUNWildcardAddToPrompt",
+            "AUNWirelessBundle",
             "AnyType(str)",
             "AudioInputOptions",
             "KSamplerInputs",
@@ -62409,11 +62725,13 @@
             "BlackPatchRetryHookProvider",
             "CLIPSegDetectorProvider",
             "CfgScheduleHookProvider",
+            "ChangingTextSourceV3",
             "CombineRegionalPrompts",
             "CoreMLDetailerHookProvider",
             "CustomSamplerDetailerHookProvider",
             "DenoiseScheduleHookProvider",
             "DenoiseSchedulerDetailerHookProvider",
+            "DetailerAdvancedOptionsHook",
             "DetailerForEach",
             "DetailerForEachAutoRetry",
             "DetailerForEachDebug",
@@ -62439,6 +62757,7 @@
             "ImageReceiver",
             "ImageSender",
             "ImpactAssembleSEGS",
+            "ImpactAssembleSEGSList",
             "ImpactBoolean",
             "ImpactCombineConditionings",
             "ImpactCompare",
@@ -62453,6 +62772,7 @@
             "ImpactConvertDataType",
             "ImpactCount_Elts_in_SEGS",
             "ImpactDecomposeSEGS",
+            "ImpactDecomposeSEGSList",
             "ImpactDilateMask",
             "ImpactDilateMaskInSEGS",
             "ImpactDilate_Mask_SEG_ELT",
@@ -62585,6 +62905,7 @@
             "StringListToString",
             "SubtractMask",
             "SubtractMaskForEach",
+            "TextOutputs",
             "TiledKSamplerProvider",
             "ToBasicPipe",
             "ToBinaryMask",
@@ -63826,9 +64147,14 @@
     "https://github.com/manycore-research/ComfyUI-Lux3D": [
         [
             "Lux3DMaterialTransfer",
+            "Lux3DOpenAPIAnimationRetarget",
+            "Lux3DOpenAPIArticulation",
+            "Lux3DOpenAPIAutoRig",
             "Lux3DOpenAPIImageTo3D",
             "Lux3DOpenAPIImageToFourView",
             "Lux3DOpenAPIMultiFormatExport",
+            "Lux3DOpenAPIPartSplit",
+            "Lux3DOpenAPIRetopology",
             "Lux3DOpenAPISingleImageGenerator",
             "Lux3DOpenAPITextTo3D",
             "Lux3DViewer",
@@ -64317,6 +64643,7 @@
             "EmptyZImageLatentImage",
             "IllustrationStylePromptEncoder",
             "ImageFilter",
+            "ImageFilterStackLAB",
             "ImageGridBuilder",
             "ImageLabeler",
             "ImageLabeler2",
@@ -64699,6 +65026,15 @@
         ],
         {
             "title_aux": "ComfyUI-Prompt-Expansion"
+        }
+    ],
+    "https://github.com/meareabc/ComfyUI-MiniMaxH3-SpatialGuide": [
+        [
+            "MiniMaxH3AddSpatialGuide",
+            "MiniMaxH3GuidePosition"
+        ],
+        {
+            "title_aux": "MiniMax H3 Spatial Guide"
         }
     ],
     "https://github.com/mech-tools/comfyui-checkpoint-automatic-config": [
@@ -65519,7 +65855,8 @@
             "UNETLoaderFP16Storage_Mira",
             "UNETLoaderFP16Storage_MiraSubPack",
             "VAEDecode_MiraSubPack",
-            "VAEEncode_MiraSubPack"
+            "VAEEncode_MiraSubPack",
+            "VAESafePassthrough_MiraSubPack"
         ],
         {
             "title_aux": "ComfyUI_MiraSubPack"
@@ -65664,6 +66001,43 @@
             "title_aux": "ComfyUI_MaskBatchMerger"
         }
     ],
+    "https://github.com/mmoalem/ComfyuAudioNodes-BitsAndBobs": [
+        [
+            "ACEStep Universal Adapter Loader",
+            "ACEStep Universal Adapter Loader (Simple)",
+            "AceStepChordConditioner",
+            "AceStepChordPreview",
+            "AceStepConditioningInspector",
+            "AceStepDiTLoaderGGUF",
+            "AceStepDualCLIPLoaderGGUF",
+            "AceStepModelLoaderGGUF",
+            "AceStepSourceReader",
+            "AceStepVAELoaderGGUF",
+            "AudioTimbreEncode",
+            "DebugPerStepSAInject",
+            "PerStepCrossAttentionInjectPerLayer",
+            "PerStepSelfAttentionInject",
+            "PerStepSelfAttentionInjectLegacy",
+            "PerStepSelfAttentionInjectLegacy2",
+            "PerStepSelfAttentionInjectLegacy2StepLimited",
+            "PerStepSelfAttentionInjectPerLayer",
+            "PerStepSelfAttentionInjectPerLayerStepLimited",
+            "PreviewAudioMultiCompare",
+            "ReferenceInspector",
+            "SelfAttentionCapture",
+            "SelfAttentionInject",
+            "TimbreConditioningInject",
+            "YUE2 Universal Adapter Loader",
+            "YuE2ABCManipulator",
+            "YuE2PerStepSAInjectPerLayer",
+            "YuE2PerStepSAInjectStepLimited",
+            "YuE2SelfAttentionCapture",
+            "YuE2SelfAttentionInject"
+        ],
+        {
+            "title_aux": "ComfyuAudioNodes-BitsAndBobs"
+        }
+    ],
     "https://github.com/mmoalem/comfyui-nvidia-audio-diffusion": [
         [
             "A2SB_BandwidthExtension",
@@ -65672,6 +66046,16 @@
         ],
         {
             "title_aux": "comfyui-nvidia-audio-diffusion"
+        }
+    ],
+    "https://github.com/mo-akkakk/ComfyUI-MiniMaxH3-TemporalWindow-SpatialTiles": [
+        [
+            "MiniMaxH3LongGeneration",
+            "MiniMaxH3MultiGuide",
+            "MiniMaxH3TemporalWindow"
+        ],
+        {
+            "title_aux": "Minimax H3 Temporal Window & Spatial Tiles"
         }
     ],
     "https://github.com/mo-akkakk/comfyui-image-crop-by-mask-multiple": [
@@ -66432,7 +66816,7 @@
         [
             "MVNT Audio Segment",
             "MVNT Generate Dance",
-            "MVNT Image to T-Pose",
+            "MVNT List Styles",
             "MVNT Render Dance Video",
             "MVNTPreviewDance3D"
         ],
@@ -68533,6 +68917,7 @@
             "OreX Image Compare",
             "OreX Video Preview",
             "OreXCreateBoundingBoxes",
+            "OreXPadImageForOutpainting",
             "OreX_MaskSelection",
             "OreX_TileMerge",
             "OreX_TileSplit",
@@ -68547,6 +68932,7 @@
             "orex Image Chunk Cut",
             "orex Image Chunk Stich",
             "orex Image Merging",
+            "orex KSampler Config",
             "orex Kontext Presets",
             "orex LMStudio",
             "orex Load Image",
@@ -69135,6 +69521,7 @@
     ],
     "https://github.com/pamparamm/ComfyUI-ppm": [
         [
+            "AnimaRefGuidancePPM",
             "AnimaRefPPM",
             "AttentionCouplePPM",
             "C2FG",
@@ -69164,6 +69551,9 @@
             "MaskCompositePPM",
             "ModelAttentionSelector",
             "PPMSamplerSelect",
+            "ReferenceCondPPM",
+            "ReferenceCondUnwrapPPM",
+            "ReferenceGalleryPPM",
             "RenormCFGPost",
             "RescaleCFGPost",
             "SamplerER_SDEScheduled",
@@ -69342,6 +69732,16 @@
             "title_aux": "ComfyUI Webhook Notifier"
         }
     ],
+    "https://github.com/paxalabs/comfyui-paxa": [
+        [
+            "Paxa_SaveSubtitles",
+            "Paxa_SpeechToText",
+            "Paxa_TextToSpeech"
+        ],
+        {
+            "title_aux": "Paxa TTS for Thai, English and Mandarin"
+        }
+    ],
     "https://github.com/pbpbpb2705/ComfyUI-LyraVSIH": [
         [
             "MultiObjectMask"
@@ -69471,6 +69871,7 @@
     ],
     "https://github.com/peterducan-hub/Comfyui_VideoCombine_Plus": [
         [
+            "VideoCombineNVENC",
             "VideoCombinePlus"
         ],
         {
@@ -69779,6 +70180,9 @@
             "FVM_ListCount",
             "FVM_LyricTimingAlign",
             "FVM_LyricsProsodyAnalyze",
+            "FVM_MOSS_BoxPersonData",
+            "FVM_MOSS_FromIdeogram",
+            "FVM_MOSS_RegionalLoRA",
             "FVM_MOSS_SAM3Layout",
             "FVM_OutfitGenerator",
             "FVM_PaletteFromImage",
@@ -69959,7 +70363,9 @@
             "PixaromaVideoTools",
             "PixaromaWH",
             "PixaromaXYPlot",
-            "Pixaroma_VueReferenceNode"
+            "Pixaroma_VueReferenceNode",
+            "SeamlessPreviewPixaroma",
+            "SeamlessTilePixaroma"
         ],
         {
             "title_aux": "ComfyUI-Pixaroma"
@@ -71938,7 +72344,8 @@
     "https://github.com/remingtonspaz/ComfyUI-ReferenceChain": [
         [
             "ReferenceChainConditioning",
-            "ReferenceChainConditioningBase64"
+            "ReferenceChainConditioningBase64",
+            "ReferenceImageBank"
         ],
         {
             "title_aux": "Reference Chain Conditioning"
@@ -72425,17 +72832,6 @@
         ],
         {
             "title_aux": "pixel-sorting"
-        }
-    ],
-    "https://github.com/rohit267/champdev-comfyui-nodes": [
-        [
-            "ChamSaveImage",
-            "ChamSaveVideo",
-            "ChampdevFM",
-            "ChampdevTerminal"
-        ],
-        {
-            "title_aux": "Champdev Custom Nodes"
         }
     ],
     "https://github.com/rohitsainier/ComfyUI-InstagramDownloader": [
@@ -73008,37 +73404,6 @@
         ],
         {
             "title_aux": "RUI-Nodes"
-        }
-    ],
-    "https://github.com/ruiqutech/ComfyUI-RuiquNodes": [
-        [
-            "EvaluateListMultiple1",
-            "EvaluateListMultiple3",
-            "EvaluateListMultiple6",
-            "EvaluateListMultiple9",
-            "EvaluateMultiple1",
-            "EvaluateMultiple3",
-            "EvaluateMultiple6",
-            "EvaluateMultiple9",
-            "ImageDilate",
-            "ImageErode",
-            "ListPath",
-            "MaskDilate",
-            "MaskErode",
-            "PreviewMask",
-            "RangeSplit",
-            "SaveMask",
-            "StringAsAny",
-            "StringConcat1",
-            "StringConcat3",
-            "StringConcat6",
-            "StringConcat9",
-            "StringPathStem",
-            "TermsToList",
-            "VAEDecodeSave"
-        ],
-        {
-            "title_aux": "RuiquNodes for ComfyUI"
         }
     ],
     "https://github.com/ruminar/ComfyUI-CheckpointHandpickerSuite": [
@@ -74011,6 +74376,56 @@
             "title_aux": "Sequencer AI Nodes"
         }
     ],
+    "https://github.com/seren-alegro/ComfyUI-AdaptiveFlow": [
+        [
+            "AdaptiveFlowSampler"
+        ],
+        {
+            "title_aux": "Adaptive Flow"
+        }
+    ],
+    "https://github.com/seren-alegro/ComfyUI-FlowMomentum": [
+        [
+            "FlowExtrapSampler",
+            "FlowMomentumSampler",
+            "FlowSigmaGrid",
+            "FlowUnifiedSampler"
+        ],
+        {
+            "title_aux": "Flow Momentum Sampler"
+        }
+    ],
+    "https://github.com/seren-alegro/ComfyUI-IdeaForge": [
+        [
+            "DensitySampler",
+            "ERKGuidSampler",
+            "FlowTaylorSampler",
+            "OvershootSampler",
+            "WarpSigmaScheduler"
+        ],
+        {
+            "title_aux": "Sampler Ideas"
+        }
+    ],
+    "https://github.com/seren-alegro/ComfyUI-SerenSampler": [
+        [
+            "SerenColorSampler",
+            "SerenSDESampler",
+            "SerenSampler"
+        ],
+        {
+            "title_aux": "Seren Sampler"
+        }
+    ],
+    "https://github.com/seren-alegro/ComfyUI-TrajBranch": [
+        [
+            "TrajBranchSampler",
+            "TrajResumeSampler"
+        ],
+        {
+            "title_aux": "Trajectory Branch"
+        }
+    ],
     "https://github.com/sergekatzmann/ComfyUI_Nimbus-Pack": [
         [
             "AdjustAndRoundDimensions",
@@ -74948,6 +75363,7 @@
         [
             "GetKeyAPI",
             "SSL_GeminiAPIKeyConfig",
+            "SSL_GeminiAudioConfig",
             "SSL_GeminiInteractionsAPIKeyConfig",
             "SSL_GeminiInteractionsSafetyConfig",
             "SSL_GeminiInteractionsStore",
@@ -75157,6 +75573,8 @@
             "ChainEditVideo",
             "CheckpointLoader_v2",
             "CreateImageList",
+            "DatasetPairSave",
+            "H3Frames_cut",
             "HolocineFrames",
             "ImageBlend_GPU",
             "ImageBlend_GPU_advanced",
@@ -75178,6 +75596,7 @@
             "PowerLoadVideo",
             "PowerLoraLoaderV2",
             "SamplerCustomAdvanced_LatentPick",
+            "TextLlmLoraLoad",
             "VideoAudioMergeAB",
             "VideoInpaint",
             "VideoLoopMove",
@@ -75503,15 +75922,6 @@
             "title_aux": "ComfyUI_Dif_GGUF"
         }
     ],
-    "https://github.com/smthemex/ComfyUI_Diffree": [
-        [
-            "Diffree_Model_Loader",
-            "Diffree_Sampler"
-        ],
-        {
-            "title_aux": "ComfyUI_Diffree"
-        }
-    ],
     "https://github.com/smthemex/ComfyUI_DiffuEraser": [
         [
             "DiffuEraser_Loader",
@@ -75588,7 +75998,7 @@
     "https://github.com/smthemex/ComfyUI_HiDiffusion_Pro": [
         [
             "HI_Diffusers_Model_Loader",
-            "Hi_Hi_Sampler",
+            "HiDiffusionApply",
             "Hi_Sampler"
         ],
         {
@@ -75658,9 +76068,9 @@
     ],
     "https://github.com/smthemex/ComfyUI_MS_Diffusion": [
         [
-            "MS_Object_img_Batch",
-            "MSdiffusion_Model_Loader",
-            "MSdiffusion_Sampler"
+            "MSDiffusionApply",
+            "MSDiffusionConditioning",
+            "MSDiffusionLoader"
         ],
         {
             "title_aux": "ComfyUI_MS_Diffusion"
@@ -75668,9 +76078,9 @@
     ],
     "https://github.com/smthemex/ComfyUI_MangaNinjia": [
         [
+            "MangaNinjiaApply",
             "MangaNinjiaLoader",
-            "MangaNinjiaSampler",
-            "MarkImageNode"
+            "MangaNinjiaPoints"
         ],
         {
             "title_aux": "ComfyUI_MangaNinjia"
@@ -75678,35 +76088,16 @@
     ],
     "https://github.com/smthemex/ComfyUI_ObjectClear": [
         [
+            "ObjectClearAGF",
             "ObjectClearBatch",
+            "ObjectClearConditioning",
             "ObjectClearLoader",
+            "ObjectClearPostfuseLoader",
             "ObjectClearSampler",
             "ObjectClearVision"
         ],
         {
             "title_aux": "ComfyUI_ObjectClear"
-        }
-    ],
-    "https://github.com/smthemex/ComfyUI_OmniParser": [
-        [
-            "OmniParser_Loader",
-            "OmniParser_Sampler"
-        ],
-        {
-            "title_aux": "ComfyUI_OmniParser"
-        }
-    ],
-    "https://github.com/smthemex/ComfyUI_OmniPart": [
-        [
-            "OmniPart_SM_KSampler",
-            "OmniPart_SM_MergeImg",
-            "OmniPart_SM_Model",
-            "OmniPart_SM_PreImg",
-            "OmniPart_SM_PreModel",
-            "OmniPart_SM_Prebox"
-        ],
-        {
-            "title_aux": "ComfyUI_OmniPart"
         }
     ],
     "https://github.com/smthemex/ComfyUI_OmniSVG": [
@@ -75750,8 +76141,12 @@
     ],
     "https://github.com/smthemex/ComfyUI_PartPacker": [
         [
-            "PartPacker_Loader",
-            "PartPacker_Sampler"
+            "PartPackerConditioning",
+            "PartPackerEmptyLatent",
+            "PartPackerImagePreprocess",
+            "PartPackerLoader",
+            "PartPackerMeshDecode",
+            "PartPackerVAELoader"
         ],
         {
             "title_aux": "ComfyUI_PartPacker"
@@ -75829,10 +76224,9 @@
     ],
     "https://github.com/smthemex/ComfyUI_SparkVSR_SM": [
         [
-            "SparkVSR_SM_KSampler",
-            "SparkVSR_SM_Model",
-            "SparkVSR_SM_PreRefer",
-            "SparkVSR_SM_SRModel"
+            "SparkVSR_Native_LoadVideoKeyframes",
+            "SparkVSR_Native_PiSA_SR",
+            "SparkVSR_Native_VideoSR"
         ],
         {
             "title_aux": "ComfyUI_SparkVSR_SM"
@@ -76016,6 +76410,14 @@
             "title_aux": "ComfyUI Video Crop"
         }
     ],
+    "https://github.com/softcookiepp/torchvulkan-comfyui-node": [
+        [
+            "Torchvulkan Loader"
+        ],
+        {
+            "title_aux": "torchvulkan-comfyui-node"
+        }
+    ],
     "https://github.com/solanex/comfyui-yolo-pose": [
         [
             "YoloPoseKeypoints"
@@ -76045,24 +76447,32 @@
         [
             "DualSamplerCustomAdvanced",
             "DualSamplerDPMPP_SDE",
+            "DualSamplerERSDE",
             "DualSamplerEulerAncestral",
+            "DualSamplerResMultistep",
+            "DynamicShiftScheduler",
             "FaceBBoxToMask",
             "GetCommonAspectRatio",
             "GetVideoCropFrames",
             "ImageMaskCrop",
             "ImageSizeCalculator",
+            "NoiseSeed",
             "RestoreMaskCrop",
             "RestoreVideoCropFrames",
             "SAM3VideoTrackIndex",
+            "SamplerResMultistepFlow",
+            "SequenceLengthCalculator",
             "SetReserveVRAM",
-            "SigmaAncestry",
             "SigmaInsert",
             "SigmaRemove",
             "SigmaReplace",
             "SigmaSmoother",
-            "SigmasEmphasis",
+            "SigmaStride",
+            "SigmaValue",
             "SigmasGraph",
+            "SigmasInterpolate",
             "SigmasRescale",
+            "SlicedShiftScheduler",
             "SuperBrightnessContrast",
             "SuperColorAdjustAllInOne",
             "SuperColorMatchLuminance",
@@ -76619,6 +77029,14 @@
         ],
         {
             "title_aux": "ComfyUI-Sapiens2"
+        }
+    ],
+    "https://github.com/statite-ai/ComfyUI-SpecAR": [
+        [
+            "SpecARGenerate"
+        ],
+        {
+            "title_aux": "ComfyUI-SpecAR"
         }
     ],
     "https://github.com/stavjadam-collab/masterphub-comfyui": [
@@ -78548,6 +78966,7 @@
             "TADiscordLink",
             "TAFastLaplacianSharpen",
             "TAFilenameGenerator",
+            "TAFilmGrain",
             "TAFluxGuidanceGate",
             "TAHelpLink",
             "TAKSampler",
@@ -79037,6 +79456,8 @@
     ],
     "https://github.com/trustypangolin/ComfyUI-API-DockerCPU": [
         [
+            "BedrockConverse",
+            "BedrockInvokeModel",
             "CollectLabelledFaces",
             "DrawNumberedBBoxes",
             "FaceAnalyze",
@@ -79167,12 +79588,14 @@
             "FakeSampler",
             "ImageSource",
             "KnownNode",
+            "LatentSource",
             "LocalFeedback",
             "LocalSink",
             "LoraLoaderModelOnly",
             "ModalArtifactFinalizer",
             "ModalConfiguration",
             "ModalEndpointChat",
+            "ModalInputChannel",
             "ModalLLM",
             "ModalLocalBridgeMaterializer",
             "ModalMapInput",
@@ -79183,8 +79606,11 @@
             "RemoteExecutionConfigurator",
             "RemoteImage",
             "RemoteImageConsumer",
+            "RemoteModel",
+            "RemoteProgressivePreview",
             "RemoteProxy",
             "RemoteSampler",
+            "RemoteSave",
             "RemoteText",
             "RemoteTextConsumer",
             "RemoteTextSource",
@@ -79238,6 +79664,7 @@
             "ConditioningFrequencySplit",
             "ConditioningGaussianBlur",
             "ConditioningScale",
+            "FloatRange",
             "FluidImageAdvection",
             "FluidLatentAdvection",
             "FrequencySelectiveStructuredNoise",
@@ -79278,6 +79705,8 @@
             "LatentToImage",
             "LatentWorleyNoise",
             "ListSlice",
+            "LoadMustacheVariables",
+            "MaskGaussianBlur",
             "MergeMustacheVariableDefs",
             "MergeMustacheVariableSets",
             "ModelsList",
@@ -79454,7 +79883,10 @@
     "https://github.com/tysigu-project/ComfyUI-TysiguUtilityNodes": [
         [
             "SmartTextLineReader",
+            "TysiguAudioSilenceTrimmer",
             "TysiguDynamicSwitch",
+            "TysiguJapaneseToHiragana",
+            "TysiguLoadAudioAdvanced",
             "TysiguTextDisplay",
             "TysiguTextInput"
         ],
@@ -79593,6 +80025,14 @@
             "title_aux": "ForgeNeo Bridge"
         }
     ],
+    "https://github.com/ukr8b3g-cmyk/ComfyUI-H3-Camera-Prompt-Adapter": [
+        [
+            "H3CameraPromptAdapter"
+        ],
+        {
+            "title_aux": "H3 Camera Prompt Adapter"
+        }
+    ],
     "https://github.com/ukr8b3g-cmyk/ComfyUI-H3-Continuum": [
         [
             "H3A2AudioOnlyCanary",
@@ -79663,6 +80103,19 @@
             "title_aux": "H3 Continuum"
         }
     ],
+    "https://github.com/ukr8b3g-cmyk/ComfyUI-H3-Continuum-EZ": [
+        [
+            "ComfySwitchNode",
+            "CreateVideo",
+            "H3ContinuumEZEngine",
+            "H3ContinuumEZTimeline",
+            "ImageScale",
+            "SaveVideo"
+        ],
+        {
+            "title_aux": "H3 Continuum EZ Studio"
+        }
+    ],
     "https://github.com/ukr8b3g-cmyk/ComfyUI-MOSS-Emphasis": [
         [
             "RuntimeV2Node",
@@ -79708,7 +80161,8 @@
     "https://github.com/ukr8b3g-cmyk/H3-Character-Sheet-Designer": [
         [
             "H3CharacterSheetDesignerReference13",
-            "H3CharacterSheetDesignerReferenceV13"
+            "H3CharacterSheetDesignerReferenceV13",
+            "MiniMaxH3ImageCharacterSheetDesigner"
         ],
         {
             "title_aux": "H3 Character Sheet Designer"
@@ -79761,8 +80215,11 @@
         [
             "MOSSBBoxCanvas",
             "MOSSBBoxCanvasPrompt",
+            "MOSSBBoxImageAnalysis",
             "MOSSBBoxPreview",
             "MOSSBBoxPrompter",
+            "MOSSBBoxReferenceCrop",
+            "MOSSBBoxTextLink",
             "MOSSFromKrea2",
             "MOSSSharedCanvas",
             "MOSSSharedPrompter"
@@ -79834,6 +80291,14 @@
         ],
         {
             "title_aux": "ComfyUI Segment Anything"
+        }
+    ],
+    "https://github.com/un4ssociated/Krea2SpatialComposition": [
+        [
+            "Krea2SpatialComposition3x3"
+        ],
+        {
+            "title_aux": "Krea2 Spatial Composition 3x3"
         }
     ],
     "https://github.com/un4ssociated/comfyui-impact-pack-cycledenoise": [
@@ -80302,6 +80767,7 @@
     ],
     "https://github.com/veighnsche/comfyui_gr85": [
         [
+            "GR85_FanServicePrompt",
             "GR85_ImageDimensionResizer",
             "GR85_ImageSizer",
             "GR85_ImageSizerAll",
@@ -80336,23 +80802,6 @@
         ],
         {
             "title_aux": "comfyui-qwen-sega"
-        }
-    ],
-    "https://github.com/veoreg/ComfyUI-ForcedAlignTimings": [
-        [
-            "ForcedAlignTimings"
-        ],
-        {
-            "title_aux": "ComfyUI-ForcedAlignTimings"
-        }
-    ],
-    "https://github.com/veoreg/ComfyUI-SmartGridCutter": [
-        [
-            "SmartGridCutter",
-            "SmartGridCutterURL"
-        ],
-        {
-            "title_aux": "ComfyUI-SmartGridCutter"
         }
     ],
     "https://github.com/verIdyia/ComfyUI-Qwen-Image-DF11": [
@@ -81239,6 +81688,7 @@
     "https://github.com/wakaura-asaho/comfyui-dynamic-selector": [
         [
             "DynamicCombo",
+            "DynamicDictionary",
             "DynamicGroup",
             "DynamicGroupSelector",
             "DynamicTypeSelector",
@@ -81843,9 +82293,11 @@
     ],
     "https://github.com/wildminder/ComfyUI-KEEP": [
         [
+            "KEEP_Dummy",
             "KEEP_FaceUpscaleImage",
             "KEEP_ModelLoader",
-            "KEEP_ProcessImageSequence"
+            "KEEP_ProcessImageSequence",
+            "KEEP_Validating"
         ],
         {
             "title_aux": "ComfyUI-KEEP"
@@ -81901,12 +82353,14 @@
             "LoraCyclerLM",
             "LoraInfoLM",
             "LoraLoaderLM",
+            "LoraNodeAdapterDemoLoader",
             "LoraPoolLM",
             "LoraRandomizerLM",
             "LoraStackCombinerLM",
             "LoraStackerLM",
             "LoraSyntaxToPath",
             "LoraTextLoaderLM",
+            "LoraTriggerWordsLM",
             "MetadataOverwriteLM",
             "PromptLM",
             "SaveImageLM",
@@ -82012,6 +82466,18 @@
         ],
         {
             "title_aux": "ComfyUI_HBH-image_overlay"
+        }
+    ],
+    "https://github.com/wiroai/Wiro-ComfyUI": [
+        [
+            "Node",
+            "WiroApiKey",
+            "WiroLLM",
+            "WiroRunModel",
+            "WiroRunWorkflow"
+        ],
+        {
+            "title_aux": "Wiro AI"
         }
     ],
     "https://github.com/wirytiox/ComfyUI-SelectStringFromListWithIndex": [
@@ -82228,14 +82694,6 @@
         ],
         {
             "title_aux": "ComfyUI-ChatterBox-Turbo"
-        }
-    ],
-    "https://github.com/wochenlong/ComfyUI-Anima-Edit-LoRA": [
-        [
-            "AnimaEditLora"
-        ],
-        {
-            "title_aux": "Anima Edit LoRA"
         }
     ],
     "https://github.com/woct0rdho/ComfyUI-RadialAttn": [
@@ -82887,6 +83345,7 @@
             "ComfyUI_EXO_DisplayText",
             "ComfyUI_EXO_FluxSampler",
             "ComfyUI_EXO_FluxSamplerMini",
+            "ComfyUI_EXO_H3StillAdapter",
             "ComfyUI_EXO_ImageRescale",
             "ComfyUI_EXO_LatentImageSize",
             "ComfyUI_EXO_LatentImageSizeX",
@@ -83122,6 +83581,15 @@
         ],
         {
             "title_aux": "ComfyUI_SendDiscord"
+        }
+    ],
+    "https://github.com/xm6018924/BSAI-Asset-Library-Auto-List": [
+        [
+            "BSAI_AssetLibraryAutoList",
+            "BSAI_AssetLibraryAutoListByType"
+        ],
+        {
+            "title_aux": "BSAI-Asset-Library-Auto-List"
         }
     ],
     "https://github.com/xm6018924/BSAI-ComfyUI-FaceRefine": [
@@ -83639,6 +84107,21 @@
             "title_aux": "BSAI-H3-MotionFix"
         }
     ],
+    "https://github.com/xm6018924/BSAI-H3-upscale-4K": [
+        [
+            "BSAI Topaz Engine Face Restore",
+            "BSAI_H3_DLSS5",
+            "BSAI_H3_FaceRestore",
+            "BSAI_H3_Upscale4K",
+            "BSAI_H3_Upscale4K_Latent",
+            "FlashVSRInitPipe",
+            "FlashVSRNode",
+            "FlashVSRNodeAdv"
+        ],
+        {
+            "title_aux": "BSAI-H3-upscale-4K"
+        }
+    ],
     "https://github.com/xm6018924/BSAI-Lora-Stack": [
         [
             "BSAI_Lora_Stack"
@@ -83662,7 +84145,10 @@
         [
             "BSAI_Jev_Decision",
             "BSAI_Jev_Schema",
+            "BSAI_Qwen_Clothing_Wall",
+            "BSAI_Qwen_Face_Wall",
             "BSAI_Qwen_Image21_Sampler",
+            "BSAI_Qwen_Pose_Wall",
             "BSAI_Qwen_Prompt_Enhancer",
             "MarkdownNote",
             "QwenImage21_Prompt_Template",
@@ -83671,6 +84157,46 @@
         ],
         {
             "title_aux": "BSAI-Qwen-Prompt-Enhancer"
+        }
+    ],
+    "https://github.com/xm6018924/BSAI_ComfyUI_Nodes": [
+        [
+            "AudioCropProcessUTK",
+            "BSAI_AnyToList",
+            "BSAI_AudioDurationToFrames",
+            "BSAI_AudioFramesToDuration",
+            "BSAI_CameraInfoToPrompt",
+            "BSAI_DrawTextOverlay",
+            "BSAI_ImageSDRToHDR",
+            "BSAI_ImageSequenceToVideo",
+            "BSAI_Krea2Image",
+            "BSAI_Krea2StyleReference",
+            "BSAI_LingBot_Video_Loader",
+            "BSAI_LingBot_Video_T2I",
+            "BSAI_LingBot_Video_T2V",
+            "BSAI_LingBot_Video_TI2V",
+            "BSAI_LingBot_Video_Unload",
+            "BSAI_LongTextToList",
+            "BSAI_MergeImages",
+            "BSAI_MergeVideoWithAudioToImages",
+            "BSAI_MultiImageVideoReverse",
+            "BSAI_MultiplePathsInputPlus",
+            "BSAI_NineGridMosaic",
+            "BSAI_PIPMultiLayerWithAudio",
+            "BSAI_QwenModelLoader",
+            "BSAI_QwenMultimodalInference",
+            "BSAI_QwenPromptInference",
+            "BSAI_QwenUnloadModel",
+            "BSAI_ReferenceMultiLatent",
+            "BSAI_StepScheduleConfig",
+            "BSAI_VideoLoaderPlus",
+            "BSAI_VideoToImages",
+            "CompressImages",
+            "MultiplePathsInputPlus",
+            "VideoLoaderPlus"
+        ],
+        {
+            "title_aux": "BSAI_ComfyUI_Nodes"
         }
     ],
     "https://github.com/xm6018924/BSAI_ComfyUI_SolarWM_H3": [
@@ -83818,6 +84344,10 @@
     ],
     "https://github.com/xmarre/ComfyUI-ScaleLockedResidualDiffusion": [
         [
+            "Krea2SpectralCalibration",
+            "Krea2TurboFlowAlignedRegenerate",
+            "ResolutionSelectorUncapped",
+            "SLRDLoadKrea2HandoffDiagnostics",
             "ScaleLockedCFGGuider",
             "ScaleLockedDetailerHookProvider",
             "ScaleLockedNestedNoisePreview",
@@ -84109,6 +84639,18 @@
     "https://github.com/xzbdqian10nian/ComfyUI-TankNodes": [
         [
             "Qwen38VLLoader",
+            "TankFlux3PromptEngineering",
+            "TankH3PromptOptimizer",
+            "TankImageBatch",
+            "TankMangaCharacterPrompt",
+            "TankMangaTranslatePrompt",
+            "TankMossColorizeLayout",
+            "TankMossPromptEngineering",
+            "TankMossSwapTextLayout",
+            "TankOptionalImageDownscale",
+            "TankPromptOptimizer",
+            "TankPromptTemplate",
+            "TankQwen21PromptEngineering",
             "TankTextSplit",
             "VisionAPIDirect",
             "VisionAPIEnv",

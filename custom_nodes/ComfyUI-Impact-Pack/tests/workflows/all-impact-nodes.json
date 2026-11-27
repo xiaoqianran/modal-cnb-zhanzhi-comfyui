@@ -1,7 +1,7 @@
 {
   "id": "79741589-67f9-4713-89de-5c22075bb6a9",
   "revision": 0,
-  "last_node_id": 199,
+  "last_node_id": 206,
   "last_link_id": 0,
   "nodes": [
     {
@@ -4134,12 +4134,12 @@
       ],
       "properties": {
         "Node name for S&R": "MaskRectAreaAdvanced",
-        "width": 512,
-        "height": 512,
         "x": 0,
         "y": 0,
         "w": 256,
         "h": 256,
+        "width": 512,
+        "height": 512,
         "blur_radius": 0
       },
       "widgets_values": [
@@ -6319,7 +6319,7 @@
       ],
       "size": [
         270,
-        338
+        362
       ],
       "flags": {},
       "order": 109,
@@ -6349,12 +6349,14 @@
       "widgets_values": [
         "$111-0",
         false,
-        "never"
+        "never",
+        false
       ],
       "widgets_values_named": {
         "image": "$111-0",
         "block": false,
-        "restore_mask": "never"
+        "restore_mask": "never",
+        "alpha_as_mask": false
       }
     },
     {
@@ -10361,6 +10363,299 @@
         "seed": 0,
         "control_after_generate": "randomize"
       }
+    },
+    {
+      "id": 200,
+      "type": "DetailerAdvancedOptionsHook",
+      "pos": [
+        2164.965231662326,
+        6265.555555555555
+      ],
+      "size": [
+        315.847265625,
+        178
+      ],
+      "flags": {},
+      "order": 198,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "DETAILER_HOOK",
+          "type": "DETAILER_HOOK",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "DetailerAdvancedOptionsHook"
+      },
+      "widgets_values": [
+        false,
+        "inherit",
+        "inherit",
+        512,
+        64,
+        false
+      ],
+      "widgets_values_named": {
+        "return_by_cycle_step": false,
+        "vae_encode_mode": "inherit",
+        "vae_decode_mode": "inherit",
+        "vae_tile_size": 512,
+        "vae_tile_overlap": 64,
+        "return_upscaled_crops": false
+      }
+    },
+    {
+      "id": 201,
+      "type": "ImpactAssembleSEGSList",
+      "pos": [
+        3075.6885592990448,
+        6325.555555555555
+      ],
+      "size": [
+        178.5533203125,
+        46
+      ],
+      "flags": {},
+      "order": 199,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "seg_header",
+          "type": "SEGS_HEADER",
+          "link": null
+        },
+        {
+          "name": "seg_elt",
+          "type": "SEG_ELT",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "SEGS",
+          "shape": 6,
+          "type": "SEGS",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImpactAssembleSEGSList"
+      }
+    },
+    {
+      "id": 202,
+      "type": "ImpactDecomposeSEGSList",
+      "pos": [
+        3979.1863009982635,
+        6385.555555555555
+      ],
+      "size": [
+        193.0044921875,
+        46
+      ],
+      "flags": {},
+      "order": 200,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "segs",
+          "type": "SEGS",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "SEGS_HEADER",
+          "shape": 6,
+          "type": "SEGS_HEADER",
+          "links": null
+        },
+        {
+          "name": "SEG_ELT",
+          "shape": 6,
+          "type": "SEG_ELT",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImpactDecomposeSEGSList"
+      }
+    },
+    {
+      "id": 203,
+      "type": "ImpactSAM3VideoDetectorSEGS",
+      "pos": [
+        4832.265097384982,
+        6745.555555555555
+      ],
+      "size": [
+        293.8423828125,
+        146
+      ],
+      "flags": {},
+      "order": 201,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image_frames",
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "bbox_detector",
+          "type": "BBOX_DETECTOR",
+          "link": null
+        },
+        {
+          "name": "sam3_model",
+          "type": "SAM_MODEL",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "SEGS",
+          "type": "SEGS",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImpactSAM3VideoDetectorSEGS"
+      },
+      "widgets_values": [
+        0.5,
+        3,
+        10
+      ],
+      "widgets_values_named": {
+        "bbox_threshold": 0.5,
+        "crop_factor": 3,
+        "drop_size": 10
+      }
+    },
+    {
+      "id": 204,
+      "type": "ImpactSEGSToBoundingBoxes",
+      "pos": [
+        5730.054831271701,
+        6805.555555555555
+      ],
+      "size": [
+        204.4205078125,
+        26
+      ],
+      "flags": {},
+      "order": 202,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "segs",
+          "type": "SEGS",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "bboxes",
+          "type": "BOUNDING_BOX",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImpactSEGSToBoundingBoxes"
+      }
+    },
+    {
+      "id": 205,
+      "type": "ImpactBoundingBoxesToSEGS",
+      "pos": [
+        6595.05481906467,
+        6865.555555555555
+      ],
+      "size": [
+        270,
+        78
+      ],
+      "flags": {},
+      "order": 203,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "bboxes",
+          "type": "BOUNDING_BOX",
+          "link": null
+        },
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "SEGS",
+          "type": "SEGS",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImpactBoundingBoxesToSEGS"
+      },
+      "widgets_values": [
+        3
+      ],
+      "widgets_values_named": {
+        "crop_factor": 3
+      }
+    },
+    {
+      "id": 206,
+      "type": "TextWildcardSource",
+      "pos": [
+        7445.17708468967,
+        6925.555555555555
+      ],
+      "size": [
+        299.75546875,
+        174
+      ],
+      "flags": {},
+      "order": 204,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "text",
+          "shape": 6,
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "name",
+          "shape": 6,
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "TextWildcardSource"
+      },
+      "widgets_values": [
+        "test_encoding_emoji",
+        "🌸🌺🌼🌻🌷🌹🥀🏵️💐🌾",
+        "fixed",
+        0,
+        "randomize"
+      ],
+      "widgets_values_named": {
+        "category": "test_encoding_emoji",
+        "text_wildcard": "🌸🌺🌼🌻🌷🌹🥀🏵️💐🌾",
+        "mode": "fixed",
+        "seed": 0,
+        "control_after_generate": "randomize"
+      }
     }
   ],
   "links": [],
@@ -10370,11 +10665,11 @@
     "ds": {
       "scale": 1,
       "offset": [
-        -1072.8888644748258,
-        -6015.555555555555
+        -7145.05481906467,
+        -6735.555555555555
       ]
     },
-    "frontendVersion": "1.57.6"
+    "frontendVersion": "1.59.10"
   },
   "version": 0.4
 }

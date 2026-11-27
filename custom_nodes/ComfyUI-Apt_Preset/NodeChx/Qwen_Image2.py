@@ -9,11 +9,28 @@ import node_helpers
 import comfy.model_management
 from comfy_api.latest import io
 from comfy_extras.nodes_qwen import TextEncodeQwenImage21
+
 from nodes import ConditioningZeroOut
+
 
 from ..office_unit import *
 from ..main_unit import *
 from ..NodeBasic.C_promp import text_clip_Generate
+
+
+
+
+try:
+    from comfy_extras.nodes_minimax_h3 import MiniMaxH3ImageConditioning
+    SCIPY_AVAILABLE = True
+except ImportError:
+    MiniMaxH3ImageConditioning = None
+    SCIPY_AVAILABLE = False
+
+
+
+
+
 #endregion-----------------------------import----------------------------
 
 
@@ -142,6 +159,7 @@ class sum_qwenImage21(io.ComfyNode):
         if system_prompt.strip():
             prompt = text_clip_Generate().generate(
                 clip=clip, prompt=prompt, system_prompt=system_prompt,
+                max_length=2048,
                 images={f"image{i}": image for i, image in enumerate(source_images)},
             )[0]
         qwen_images = {f"image_{index}": image for index, image in enumerate(source_images, start=1)}
@@ -153,6 +171,71 @@ class sum_qwenImage21(io.ComfyNode):
         context = new_context(context, model=model, positive=positive, negative=negative, latent=latent,
                               pos=prompt, neg="")
         return io.NodeOutput(context, positive, negative, latent, prompt)
+
+
+class sum_H3ImageEdit(io.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="sum_H3ImageEdit",
+            display_name="sum_H3ImageEdit",
+            category="Apt_Preset/chx_tool",
+            inputs=[
+                io.Custom("RUN_CONTEXT").Input("context"),
+                io.Model.Input("model", optional=True),
+                io.String.Input("prompt", default="", multiline=True, dynamic_prompts=True),
+                io.DynamicCombo.Input("resolution", tooltip="keep resolution：保持原尺寸；resize：统一分辨率。", options=[
+                    io.DynamicCombo.Option("keep resolution", []),
+                    io.DynamicCombo.Option("resize", [
+                        io.Float.Input("megapixels", default=1.0, min=0.01, max=16.0, step=0.01),
+                    ]),
+                ]),
+                io.Autogrow.Input("images", template=io.Autogrow.TemplatePrefix(
+                    io.Image.Input("image", optional=True), prefix="image", min=1, max=100,
+                ), optional=True),
+            ],
+            outputs=[
+                io.Custom("RUN_CONTEXT").Output(display_name="context"),
+                io.Conditioning.Output(display_name="positive"),
+                io.Conditioning.Output(display_name="negative"),
+                io.Latent.Output(display_name="latent"),
+            ],
+        )
+
+    @classmethod
+    def execute(cls, context, prompt, resolution: io.DynamicCombo.Type,
+                model=None, images: io.Autogrow.Type = None) -> io.NodeOutput:
+        clip = context.get("clip")
+        vae = context.get("vae")
+        if model is None:
+            model = context.get("model")
+        prompt = prompt or context.get("pos") or ""
+        source_images = [images[name] for name in sorted(images or {}, key=lambda name: int(name.removeprefix("image")))
+                         if images[name] is not None]
+        prompt = re.sub(
+            r"@?<\s*(?:image|img|picture|pic|图片|图像)\s*(\d+)\s*>",
+            lambda match: f"<Picture {match.group(1)}>", prompt, flags=re.IGNORECASE,
+        )
+        if resolution["resolution"] == "keep resolution":
+            width = height = 0
+        else:
+            area = float(resolution["megapixels"]) * 1024 * 1024
+            if source_images:
+                source_height, source_width = source_images[0].shape[1:3]
+                width = math.sqrt(area * source_width / source_height)
+                height = area / width
+            else:
+                width = height = math.sqrt(area)
+            width = max(32, round(width / 32) * 32)
+            height = max(32, round(height / 32) * 32)
+        h3_images = {f"image_{index}": image for index, image in enumerate(source_images, start=1)}
+        positive, latent = MiniMaxH3ImageConditioning.execute(
+            clip, prompt, width, height, vae=vae, images=h3_images,
+        ).args
+        negative = ConditioningZeroOut().zero_out(positive)[0]
+        context = new_context(context, model=model, positive=positive, negative=negative, latent=latent,
+                              pos=prompt, neg="")
+        return io.NodeOutput(context, positive, negative, latent)
 
 
 _QWEN2_MAX_MEDIA = 16

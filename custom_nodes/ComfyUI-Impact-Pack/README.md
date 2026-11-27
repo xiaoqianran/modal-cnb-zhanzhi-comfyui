@@ -8,6 +8,8 @@ This node pack helps to conveniently enhance images through Detector, Detailer, 
 NOTE: The UltralyticsDetectorProvider node is not part of the ComfyUI-Impact-Pack. To use the UltralyticsDetectorProvider node, please install the ComfyUI-Impact-Subpack separately.
 
 ## NOTICE 
+* V9.1: `SAMLoader (Impact)` loads SAM3 models, and `SAM3 Video Detector (SEGS)` tracks with them. See the [Detector nodes](#detector-nodes) for the download.
+* V9.1: `sam2` is no longer installed with `requirements.txt`. To use SAM2 models, install [`requirements-sam2.txt`](#sam2-optional). An installation that already has `sam2` needs nothing.
 * V8.24: This compatibility patch requires ComfyUI version 0.3.63 or higher due to structural changes in DifferentialDiffusion.
 * V8.19: legacy nodes (mmdet and etc.) are removed
 * V8.18: Support [facebookresearch/sam2](https://github.com/facebookresearch/sam2) models
@@ -56,6 +58,7 @@ NOTE: The UltralyticsDetectorProvider node is not part of the ComfyUI-Impact-Pac
         ```
         pip install -r requirements.txt
         ```
+    * SAM2 models need one more package. See [SAM2 (optional)](#sam2-optional).
 
 ### Companion Pack
 * If you need the `Ultralytics Detector Provider` to use various YOLO detection models, you should also install [ComfyUI-Impact-Subpack](https://github.com/ltdrdata/ComfyUI-Impact-Subpack).
@@ -64,19 +67,33 @@ NOTE: The UltralyticsDetectorProvider node is not part of the ComfyUI-Impact-Pac
 ## Custom Nodes
 ### [Detector nodes](https://github.com/ltdrdata/ComfyUI-extension-tutorials/blob/Main/ComfyUI-Impact-Pack/tutorial/detectors.md)
   * `SAMLoader (Impact)` - Loads the SAM model.
+    * SAM3: a file whose name starts with `sam3` is loaded as SAM3 on ComfyUI's own SAM3 implementation. It needs no extra package, and it needs ComfyUI v0.21.0 or later. On an older ComfyUI, `SAMLoader (Impact)` reports that SAM3 cannot be used with the current version of ComfyUI. If it reports that on v0.21.0 or later, please open an issue.
+      * Download [`sam3.1_multiplex_fp16.safetensors`](https://huggingface.co/Comfy-Org/sam3.1/resolve/main/checkpoints/sam3.1_multiplex_fp16.safetensors) (1.75 GB) from [Comfy-Org/sam3.1](https://huggingface.co/Comfy-Org/sam3.1) on Hugging Face. Place it in `ComfyUI/models/checkpoints`, where ComfyUI's own SAM3 nodes read the same file, or in `ComfyUI/models/sams`.
+      * With the Hugging Face CLI, run this in the `ComfyUI` directory. The file goes to `models/checkpoints`.
+        ```
+        hf download Comfy-Org/sam3.1 checkpoints/sam3.1_multiplex_fp16.safetensors --local-dir models
+        ```
+      * The model is under the [SAM License](https://huggingface.co/Comfy-Org/sam3.1/blob/main/LICENSE).
+      * It works where a `SAM_MODEL` is used on an image: `SAMDetector (combined)`, `SAMDetector (segmented)`, `Simple Detector (SEGS)` and the `sam_model_opt` of the detailers. `SAM3 Video Detector (SEGS)` tracks with it. `SAM2 Video Detector (SEGS)` and the SAM editor do not take it.
+      * SAM3 returns one mask for a prompt, without a score, so the `threshold` of a SAM detector does not apply to it. `device_mode` does not apply either: ComfyUI's model management places the model.
   * `ONNXDetectorProvider` - Loads the ONNX model to provide BBOX_DETECTOR.
+    * It takes a model in one of two formats, and stops with an error for a model in another format.
+      * A detection model exported to ONNX by Ultralytics YOLO, such as YOLOv8, or YOLOv10, which filters its own boxes. The label of a SEG is the class name that the model holds.
+      * A RetinaNet model in the format of `detector_v2_base_checkpoint.onnx`. The label of a SEG is the class number.
+    * The model runs on the CPU.
   * `CLIPSegDetectorProvider` - Wrapper for CLIPSeg to provide BBOX_DETECTOR.
-    * You need to install the ComfyUI-CLIPSeg node extension.
+    * You need to install the [time-river/ComfyUI-CLIPSeg](https://github.com/time-river/ComfyUI-CLIPSeg) node extension. The original `biegert/ComfyUI-CLIPSeg` repository no longer exists.
   * `SEGM Detector (combined)` - Detects segmentation and returns a mask from the input image.
   * `BBOX Detector (combined)` - Detects bounding boxes and returns a mask from the input image.
   * `SAMDetector (combined)` - Utilizes the SAM technology to extract the segment at the location indicated by the input SEGS on the input image and outputs it as a unified mask.
-  * `SAMDetector (Segmented)` - It is similar to `SAMDetector (combined)`, but it separates and outputs the detected segments. Multiple segments can be found for the same detected area, and currently, a policy is in place to group them arbitrarily in sets of three. This aspect is expected to be improved in the future.
-    * As a result, it outputs the `combined_mask`, which is a unified mask, and `batch_masks`, which are multiple masks grouped together in batch form.
-    * While `batch_masks` may not be completely separated, it provides functionality to perform some level of segmentation.
+  * `SAMDetector (segmented)` - It is similar to `SAMDetector (combined)`, but it also outputs the detected segments separately.
+    * It outputs the `combined_mask`, which is a unified mask, and `batch_masks`, which holds the mask of each SEG in batch form. With `mask-points` it holds a single mask for all of them.
   * `Simple Detector (SEGS)` - Operating primarily with `BBOX_DETECTOR`, and with the additional provision of `SAM_MODEL` or `SEGM_DETECTOR`, this node internally generates improved SEGS through mask operations on both *bbox* and *silhouette*. It serves as a convenient tool to simplify a somewhat intricate workflow.
   * `Simple Detector for Video (SEGS)` – Performs detection on videos composed of image frames. Instead of using a single mask, it performs detection individually on each image frame and generates a SEGS object with a batch of masks. 
   * `SAM2 Video Detector (SEGS)` – Similar to `Simple Detector for Video (SEGS)`, but utilizes SAM2’s video tracking technology to generate a SEGS object with a batch of masks. 
       * To use this node, you must select a SAM2 model in the SAMLoader.
+  * `SAM3 Video Detector (SEGS)` – The same with the video tracking of SAM3. It has no threshold for the masks: SAM3 gives masks, where SAM2 gives values to compare with `sam2_threshold`.
+      * To use this node, you must select a SAM3 model in the SAMLoader.
 
 
 ### ControlNet, IPAdapter
@@ -84,23 +101,23 @@ NOTE: The UltralyticsDetectorProvider node is not part of the ComfyUI-Impact-Pac
     * `segs_preprocessor` and `control_image` can be selectively applied. If a `control_image` is given, `segs_preprocessor` will be ignored.
     * If set to `control_image`, you can preview the cropped cnet image through `SEGSPreview (CNET Image)`. Images generated by `segs_preprocessor` should be verified through the `cnet_images` output of each Detailer.
     * The `segs_preprocessor` operates by applying preprocessing on-the-fly based on the cropped image during the detailing process, while `control_image` will be cropped and used as input to `ControlNetApply (SEGS)`.
-  * `ControlNetClear (SEGS)` - Clear applied ControlNet in SEGS
+  * `ImpactControlNetClearSEGS` - Clear applied ControlNet in SEGS
   * `IPAdapterApply (SEGS)` - To apply IPAdapter in SEGS, you need to use the Preprocessor Provider node from the Inspire Pack to utilize this node.
 
 
 ### Mask operation
-  * `Pixelwise(SEGS & SEGS)` - Performs a 'pixelwise and' operation between two SEGS.
-  * `Pixelwise(SEGS - SEGS)` - Subtracts one SEGS from another.
+  * `Pixelwise(SEGS & SEGS)` - Performs a pixelwise AND operation between two SEGS.
+  * `Pixelwise(SEGS - SEGS)` - Subtracts the masks of `mask_segs` from the masks of `base_segs`.
   * `Pixelwise(SEGS & MASK)` - Performs a pixelwise AND operation between SEGS and MASK.
   * `Pixelwise(SEGS & MASKS ForEach)` - Performs a pixelwise AND operation between SEGS and MASKS.
     * Please note that this operation is performed with batches of MASKS, not just a single MASK.
-  * `Pixelwise(MASK & MASK)` - Performs a 'pixelwise and' operation between two masks.
-  * `Pixelwise(MASK - MASK)` - Subtracts one mask from another.
-  * `Pixelwise(MASK + MASK)` - Combine two masks.
+  * `Pixelwise(MASK & MASK)` - Performs a pixelwise AND operation between two masks. Normal operation is not guaranteed for non-binary masks.
+  * `Pixelwise(MASK - MASK)` - Subtracts `mask2` from `mask1`.
+  * `Pixelwise(MASK + MASK)` - Adds two masks. The result is clamped to 1.
   * `SEGM Detector (SEGS)` - Detects segmentation and returns SEGS from the input image.
   * `BBOX Detector (SEGS)` - Detects bounding boxes and returns SEGS from the input image.
-  * `Dilate Mask` - Dilate Mask.
-    * Support erosion for negative value.
+  * `Dilate Mask` - Dilates a mask with a square kernel of the given size.
+    * A negative value erodes the mask.
   * `Gaussian Blur Mask` - Apply Gaussian Blur to Mask. You can utilize this for mask feathering.
   * `Mask Rect Area` - Create a rectangular mask defined by percentages with preview canvas.
   * `Mask Rect Area (Advanced)` - Create a rectangular mask defined by pixels and image size. 
@@ -117,10 +134,10 @@ NOTE: The UltralyticsDetectorProvider node is not part of the ComfyUI-Impact-Pac
     * When using a batch mask, the contour fill feature is disabled.
   * `MediaPipe FaceMesh to SEGS` - Separate each landmark from the mediapipe facemesh image to create labeled SEGS.
     * Usually, the size of images created through the MediaPipe facemesh preprocessor is downscaled. It resizes the MediaPipe facemesh image to the original size given as reference_image_opt for matching sizes during processing. 
-  * `ToBinaryMask` - Separates the mask generated with alpha values between 0 and 255 into 0 and 255. The non-zero parts are always set to 255.
+  * `ToBinaryMask` - Makes a mask binary. Values above `threshold`, on a scale of 0 to 255, become 1 and the rest become 0.
   * `Masks to Mask List` - This node converts the MASKS in batch form to a list of individual masks.
   * `Mask List to Masks` - This node converts the MASK list to MASK batch form.
-  * `EmptySEGS` - Provides an empty SEGS.
+  * `EmptySegs` - Provides an empty SEGS.
   * `MaskPainter` - Provides a feature to draw masks.
   * `FaceDetailer` - Easily detects faces and improves them.
   * `FaceDetailer (pipe)` - Easily detects faces and improves them (for multipass).
@@ -141,6 +158,9 @@ NOTE: The UltralyticsDetectorProvider node is not part of the ComfyUI-Impact-Pac
   * `SEGSPreview (CNET Image)` - Show images configured with `ControlNetApply (SEGS)` for debugging purposes.
   * `SEGSToImageList` - Convert SEGS To Image List
   * `SEGSToMaskList` - Convert SEGS To Mask List
+  * `SEGS to Bounding Boxes` - Gives the box of each SEG as the bounding boxes that ComfyUI's own nodes take, such as the `bboxes` of `SAM3 Detect`.
+     * When the SEGS hold a mask for each frame of a video, each frame gets the box of where its mask lies. `Simple Detector for Video (SEGS)` in the `Pivot SEGS` mode holds one mask for all frames: its boxes are one list, which the nodes of ComfyUI use for every frame.
+  * `Bounding Boxes to SEGS` - Makes SEGS from the bounding boxes that ComfyUI's own nodes give, such as `SAM3 Detect`, `Run Real-Time Detection (RT-DETR)` and `Create Bounding Boxes`. Each box becomes a SEG whose mask is the box, as `BBOX Detector (SEGS)` gives them.
   * `SEGS Filter (label)` - This node filters SEGS based on the label of the detected areas. 
   * `SEGS Filter (ordered)` - This node sorts SEGS based on size and position and retrieves SEGs within a certain range. 
   * `SEGS Filter (range)` - This node retrieves only SEGs from SEGS that have a size and position within a certain range.
@@ -154,59 +174,62 @@ NOTE: The UltralyticsDetectorProvider node is not part of the ComfyUI-Impact-Pac
   * `Remove Image from SEGS` - Remove the image set for the SEGS that has been configured by "Set Default Image for SEGS" or SEGSDetailer. When the image for the SEGS is removed, the Detailer node will operate based on the currently processed image instead of the SEGS. 
   * `Make Tile SEGS` - [experimental] Create SEGS in the form of tiles from an image to facilitate experiments for Tiled Upscale using the Detailer.
     * The `filter_in_segs_opt` and `filter_out_segs_opt` are optional inputs. If these inputs are provided, when creating the tiles, the mask for each tile is generated by overlapping with the mask of `filter_in_segs_opt` and excluding the overlap with the mask of `filter_out_segs_opt`. Tiles with an empty mask will not be created as SEGS.
-  * `Dilate Mask (SEGS)` - Dilate/Erosion Mask in SEGS
+  * `Dilate Mask (SEGS)` - Dilates or erodes the masks in SEGS.
   * `Gaussian Blur Mask (SEGS)` - Apply Gaussian Blur to Mask in SEGS
   * `SEGS_ELT Manipulation` - experimental nodes
     * `DecomposeSEGS` - Decompose SEGS to allow for detailed manipulation.
     * `AssembleSEGS` - Reassemble the decomposed SEGS.
+    * `Decompose (SEGS list)`, `Assemble (SEGS list)` - Decompose and reassemble a list of SEGS. `Assemble (SEGS list)` returns one SEGS per header, each element in the SEGS it came from, where `AssembleSEGS` puts the elements of every SEGS into a single SEGS.
     * `From SEG_ELT` - Extract detailed information from SEG_ELT.
     * `Edit SEG_ELT` - Modify some of the information in SEG_ELT.
-    * `Dilate SEG_ELT` - Dilate the mask of SEG_ELT.
-    * `From SEG_ELT` bbox - Extract coordinate from bbox in SEG_ELT
-    * `From SEG_ELT` crop_region - Extract coordinate from crop_region in SEG_ELT
-  * `Count Elt in SEGS` - Number of Elts ins SEGS
+    * `Dilate Mask (SEG_ELT)` - Dilate the mask of SEG_ELT.
+    * `From SEG_ELT bbox` - Extract the coordinates from the bbox of SEG_ELT.
+    * `From SEG_ELT crop_region` - Extract the coordinates from the crop_region of SEG_ELT.
+  * `Count Elts in SEGS` - Returns the number of elements in SEGS.
  
 
 ### Pipe nodes
    * `ToDetailerPipe`, `FromDetailerPipe` - These nodes are used to bundle multiple inputs used in the detailer, such as models and vae, ..., into a single DETAILER_PIPE or extract the elements that are bundled in the DETAILER_PIPE.
    * `ToBasicPipe`, `FromBasicPipe` - These nodes are used to bundle model, clip, vae, positive conditioning, and negative conditioning into a single BASIC_PIPE, or extract each element from the BASIC_PIPE.
    * `EditBasicPipe`, `EditDetailerPipe` - These nodes are used to replace some elements in BASIC_PIPE or DETAILER_PIPE.
-   * `FromDetailerPipe_v2`, `FromBasicPipe_v2` - It has the same functionality as `FromDetailerPipe` and `FromBasicPipe`, but it has an additional output that directly exports the input pipe. It is useful when editing EditBasicPipe and EditDetailerPipe.
+   * `FromDetailerPipe_v2`, `FromBasicPipe_v2` - It has the same functionality as `FromDetailerPipe` and `FromBasicPipe`, but it has an additional output that directly exports the input pipe. It is useful for passing the pipe on to `EditBasicPipe` and `EditDetailerPipe`.
 * `Latent Scale (on Pixel Space)` - This node converts latent to pixel space, upscales it, and then converts it back to latent.
    * If upscale_model_opt is provided, it uses the model to upscale the pixel and then downscales it using the interpolation method provided in scale_method to the target resolution.
 * `PixelKSampleUpscalerProvider` - An upscaler is provided that converts latent to pixels using VAEDecode, performs upscaling, converts back to latent using VAEEncode, and then performs k-sampling. This upscaler can be attached to nodes such as `Iterative Upscale` for use.
   * Similar to `Latent Scale (on Pixel Space)`, if upscale_model_opt is provided, it performs pixel upscaling using the model.
-* `PixelTiledKSampleUpscalerProvider` - It is similar to `PixelKSampleUpscalerProvider`, but it uses `ComfyUI_TiledKSampler` and Tiled VAE Decoder/Encoder to avoid GPU VRAM issues at high resolutions.
-  * You need to install the [BlenderNeko/ComfyUI_TiledKSampler](https://github.com/BlenderNeko/ComfyUI_TiledKSampler) node extension.
+* `PixelTiledKSampleUpscalerProvider` - It is similar to `PixelKSampleUpscalerProvider`, but it uses the tiled sampler of `ComfyUI_TiledKSampler` and Tiled VAE Decoder/Encoder to avoid GPU VRAM issues at high resolutions.
+  * The tiled sampler is included in the Impact Pack. The `ComfyUI_TiledKSampler` extension does not need to be installed.
+  * `tile_cnet_opt` uses the `TilePreprocessor` node of [Fannovel16/comfyui_controlnet_aux](https://github.com/Fannovel16/comfyui_controlnet_aux), which needs to be installed for that input.
 
 
 ### PK_HOOK
-  * `DenoiseScheduleHookProvider` - IterativeUpscale provides a hook that gradually changes the denoise to target_denoise as the iterative-step progresses.
-  * `CfgScheduleHookProvider` - IterativeUpscale provides a hook that gradually changes the cfg to target_cfg as the iterative-step progresses.
-  * `StepsScheduleHookProvider` - IterativeUpscale provides a hook that gradually changes the sampling-steps to target_steps as the iterative-step progresses.
+  * `DenoiseScheduleHookProvider` - Provides a hook for IterativeUpscale that gradually changes the denoise to target_denoise as the iterative-step progresses.
+  * `CfgScheduleHookProvider` - Provides a hook for IterativeUpscale that gradually changes the cfg to target_cfg as the iterative-step progresses.
+  * `StepsScheduleHookProvider` - Provides a hook for IterativeUpscale that gradually changes the sampling-steps to target_steps as the iterative-step progresses.
   * `NoiseInjectionHookProvider` - During each iteration of IterativeUpscale, noise is injected into the latent space while varying the strength according to a schedule.
     * You need to install the [BlenderNeko/ComfyUI_Noise](https://github.com/BlenderNeko/ComfyUI_Noise) node extension.
     * The seed serves as the initial value required for generating noise, and it increments by 1 with each iteration as the process unfolds.
     * The source determines the types of CPU noise and GPU noise to be configured.
     * Currently, there is only a simple schedule available, where the strength of the noise varies from start_strength to end_strength during the progression of each iteration.
-  * `UnsamplerHookProvider` - Apply Unsampler during each iteration. To use this node, ComfyUI_Noise must be installed.
+  * `UnsamplerHookProvider` - Apply Unsampler during each iteration.
   * `PixelKSampleHookCombine` - This is used to connect two PK_HOOKs. hook1 is executed first and then hook2 is executed.
-    * If you want to simultaneously change cfg and denoise, you can combine the PK_HOOKs of CfgScheduleHookProvider and PixelKSampleHookCombine.
+    * If you want to simultaneously change cfg and denoise, you can combine the PK_HOOKs of CfgScheduleHookProvider and DenoiseScheduleHookProvider with PixelKSampleHookCombine.
  
 
 ### DETAILER_HOOK
   * `NoiseInjectionDetailerHookProvider` - The `detailer_hook` is a hook in the `Detailer` that injects noise during the processing of each SEGS.
-  * `UnsamplerDetailerHookProvider` - Apply Unsampler during each cycle. To use this node, ComfyUI_Noise must be installed.
-  * `DenoiseSchedulerDetailerHookProvider` - During the progress of the cycle, the detailer's denoise is altered up to the `target_denoise`. 
-  * `CoreMLDetailerHookProvider` - CoreML supports only 512x512, 512x768, 768x512, 768x768 size sampling. CoreMLDetailerHookProvider precisely fixes the upscale of the crop_region to this size. When using this hook, it will always be selected size, regardless of the guide_size. However, if the guide_size is too small, skipping will occur.
+  * `UnsamplerDetailerHookProvider` - Apply Unsampler during each cycle.
+  * `DenoiseSchedulerDetailerHookProvider` - During the progress of the cycle, the detailer's denoise is gradually changed to the `target_denoise`.
+  * `CoreMLDetailerHookProvider` - CoreML supports only 512x512, 512x768, 768x512, 768x768 size sampling. CoreMLDetailerHookProvider precisely fixes the upscale of the crop_region to this size. When using this hook, the crop is always sampled at the selected size, regardless of the guide_size. However, if the guide_size is too small, skipping will occur.
   * `DetailerHookCombine` - This is used to connect two DETAILER_HOOKs. Similar to PixelKSampleHookCombine.
-  * `SEGSOrderedFilterDetailerHook`, SEGSRangeFilterDetailerHook, SEGSLabelFilterDetailerHook - There are a wrapper node that provides SEGSFilter nodes to be applied in FaceDetailer or Detector by creating DETAILER_HOOK.
+  * `DetailerAdvancedOptionsHook` - Supplies typed advanced settings through the existing hook input. Enable `return_by_cycle_step` to return a full image for each cycle, and select VAE encode/decode tiling and its tile size (including inpaint encoding). Enable `return_upscaled_crops` to return `cropped` and `cropped_refined` at the size the Detailer samples at instead of the crop size. Existing Detailer widgets and the default final-image output are preserved. See the [hook tutorial](https://github.com/ltdrdata/ComfyUI-extension-tutorials/blob/Main/ComfyUI-Impact-Pack/tutorial/detailer_hooks.md).
+  * `SEGSOrderedFilterDetailerHookProvider`, `SEGSRangeFilterDetailerHookProvider`, `SEGSLabelFilterDetailerHookProvider` - These are wrapper nodes that provide the SEGS Filter nodes as a DETAILER_HOOK, so that they can be applied in FaceDetailer or a Detector.
   * `PreviewDetailerHook` - Connecting this hook node helps provide assistance for viewing previews whenever SEGS Detailing tasks are completed. When working with a large number of SEGS, such as Make Tile SEGS, it allows for monitoring the situation as improvements progress incrementally.
     * Since this is the hook applied when pasting onto the original image, it has no effect on nodes like `SEGSDetailer`.
   * `VariationNoiseDetailerHookProvider` - Apply variation seed to the detailer. It can be applied in multiple stages through combine.
-  * `CustomSamplerDetailerHookProvider` - Apply a hook that allows you to use a custom sampler in the Detailer nodes. When using `DetailerHookCombine`, the sampler from the first hook is applied.
+  * `CustomSamplerDetailerHookProvider` - Provides a hook that makes the Detailer nodes sample with the given sampler. When hooks are joined by `DetailerHookCombine`, the sampler of the first hook that has one is used.
   * `LamaRemoverDetailerHookProvider` – Applies Lama Remover to the upscaled image during the detailing stage. If `skip_sampling` is set to True, Lama Remover can be used alone without the detailing stage, allowing it to simply remove detected regions.
-      * Not applicable for **AnimateDiff** detailers. When using `DetailerHookCombine`, `skip_sampling` is only applied if it is set to `True` for all hooks.
+      * Not applicable for **AnimateDiff** detailers. When using `DetailerHookCombine`, `skip_sampling` is only applied if it is set to `True` for all processing hooks. Advanced-options hooks are neutral for this decision.
       * To use this node, the node pack at [Layer-norm/comfyui-lama-remover](https://github.com/Layer-norm/comfyui-lama-remover) must be installed.
 
 
@@ -221,8 +244,8 @@ NOTE: The UltralyticsDetectorProvider node is not part of the ComfyUI-Impact-Pac
 * `TwoSamplersForMask` - This node can apply two samplers depending on the mask area. The base_sampler is applied to the area where the mask is 0, while the mask_sampler is applied to the area where the mask is 1.
   * Note: The latent encoded through VAEEncodeForInpaint cannot be used.
 * `KSamplerProvider` - This is a wrapper that enables KSampler to be used in TwoSamplersForMask TwoSamplersForMaskUpscalerProvider.
-* `TiledKSamplerProvider` - ComfyUI_TiledKSampler is a wrapper that provides KSAMPLER.
-  * You need to install the [BlenderNeko/ComfyUI_TiledKSampler](https://github.com/BlenderNeko/ComfyUI_TiledKSampler) node extension.
+* `TiledKSamplerProvider` - A wrapper that provides the tiled sampler of `ComfyUI_TiledKSampler` as KSAMPLER.
+  * The tiled sampler is included in the Impact Pack. The `ComfyUI_TiledKSampler` extension does not need to be installed.
   
 * `TwoAdvancedSamplersForMask` - TwoSamplersForMask is similar to TwoAdvancedSamplersForMask, but they differ in their operation. TwoSamplersForMask performs sampling in the mask area only after all the samples in the base area are finished. On the other hand, TwoAdvancedSamplersForMask performs sampling in both the base area and the mask area sequentially at each step.
 * `KSamplerAdvancedProvider` - This is a wrapper that enables KSampler to be used in TwoAdvancedSamplersForMask, RegionalSampler.
@@ -234,6 +257,7 @@ NOTE: The UltralyticsDetectorProvider node is not part of the ComfyUI-Impact-Pac
 
 ### Image Utils
   * `PreviewBridge (image)` - This custom node can be used with a bridge for image when using the MaskEditor feature of Clipspace.
+    * A Preview Bridge, image or latent, gets its image when the node itself is executed. Until then it has none, and the MaskEditor and the SAM Detector show a notice in place of opening. Running the workflow is not enough when the run does not reach the bridge: an unconnected input, a bypass or a switch that routes around it leaves it empty.
   * `PreviewBridge (latent)` - This custom node can be used with a bridge for latent image when using the MaskEditor feature of Clipspace.
     * If a latent with a mask is provided as input, it displays the mask. Additionally, the mask output provides the mask set in the latent.
     * If a latent without a mask is provided as input, it outputs the original latent as is, but the mask output provides an output with the entire region set as a mask.
@@ -241,8 +265,12 @@ NOTE: The UltralyticsDetectorProvider node is not part of the ComfyUI-Impact-Pac
     * When connected to `vae_opt`, it takes higher priority than the `preview_method`.
   * `ImageSender`, `ImageReceiver` - The images generated in ImageSender are automatically sent to the ImageReceiver with the same link_id.
   * `LatentSender`, `LatentReceiver` - The latent generated in LatentSender are automatically sent to the LatentReceiver with the same link_id.
+    * When the `link_id` of a receiver is linked, the receiver goes by the value of the node behind the link. That node has to hold the value in a widget, like `ImpactInt` or a primitive node.
     * Furthermore, LatentSender is implemented with PreviewLatent, which stores the latent in payload form within the image thumbnail.
     * Due to the current structure of ComfyUI, it is unable to distinguish between SDXL latent and SD1.5/SD2.1 latent. Therefore, it generates thumbnails by decoding them using the SD1.5 method.
+    * When `preview_method` does not fit the latent, by its number of channels or by being of an image model for a video latent or the other way round, the latent is still sent. The thumbnail is then drawn with the one method that fits, or holds no picture of the latent when no method or more than one fits.
+    * `Latent2RGB-Wan2.2` is for the latent of the Wan 2.2 5B model. The Wan 2.2 14B models have the latent of Wan 2.1.
+    * With `preview_method` `None` the thumbnail holds no picture of the latent.
 
 
 ### Switch nodes
@@ -263,6 +291,7 @@ NOTE: The UltralyticsDetectorProvider node is not part of the ComfyUI-Impact-Pac
     * If the `Inspire Pack` is installed, you can use **Lora Block Weight** in the form of `LBW=lbw spec;`
     * `<lora:chunli:1.0:1.0:LBW=B11:0,0,0,0,0,0,0,0,0,0,A,0,0,0,0,0,0;A=0.;>`, `<lora:chunli:1.0:1.0:LBW=0,0,0,0,0,0,0,0,0,0,A,B,0,0,0,0,0;A=0.5;B=0.2;>`, `<lora:chunli:1.0:1.0:LBW=SD-MIDD;>`
   * `LoraWildcardSource` - Select LoRA entries from `.txt` categories in the configured custom wildcard directory, apply their LoRAs and encode the prompt. Supports `fixed`, `random`, `sequential`, and `batch` modes. Optional samples are kept outside the scanned directories to preserve existing wildcards. (See [Detailed Documentation](docs/LORA_WILDCARD_SOURCE.md))
+  * `TextWildcardSource` - Use the lines of a `.txt` category in the configured custom wildcard directory as prompt presets: pick one from a dropdown, step through them in order with the seed, pick one at random or output all of them. Supports `fixed`, `random`, `sequential`, and `batch` modes. (See [Detailed Documentation](docs/TEXT_WILDCARD_SOURCE.md))
 
 
 
@@ -282,7 +311,7 @@ NOTE: The UltralyticsDetectorProvider node is not part of the ComfyUI-Impact-Pac
   * `KSampler (pipe)` - pipe version of KSampler
   * `KSampler (advanced/pipe)` - pipe version of KSamplerAdvacned
   * When converting the scheduler widget to input, refer to the `Impact Scheduler Adapter` node to resolve compatibility issues.
-  * `GITSScheduler Func Provider` - provider scheduler function for GITSScheduler
+  * `GITSScheduler Func Provider` - Provides a scheduler function that uses GITSScheduler.
   
 
 ### Batch/List Util
@@ -302,7 +331,7 @@ NOTE: The UltralyticsDetectorProvider node is not part of the ComfyUI-Impact-Pac
   * These nodes are experimental nodes designed to implement the logic for loops and dynamic switching.
   * `ImpactCompare`, `ImpactConditionalBranch`, `ImpactConditionalBranchSelMode`, `ImpactInt`, `ImpactBoolean`, `ImpactValueSender`, `ImpactValueReceiver`, `ImpactImageInfo`, `ImpactMinMax`, `ImpactNeg`, `ImpactConditionalStopIteration`
   * `ImpactIsNotEmptySEGS` - This node returns `true` only if the input SEGS is not empty. 
-  * `ImpactIfNone` - Returns `true` if any_input is None, and returns `false` if it is not None.
+  * `ImpactIfNone` - Returns `true` if any_input is not None, and returns `false` if it is None.
   * `Queue Trigger` - When this node is executed, it adds a new queue to assist with repetitive tasks. It will only execute if the signal's status changes.
   * `Queue Trigger (Countdown)` - Like the Queue Trigger, it adds a queue, but only adds it if it's greater than 1, and decrements the count by one each time it runs.
   * `Sleep` - Waits for the specified time (in seconds).
@@ -311,6 +340,8 @@ NOTE: The UltralyticsDetectorProvider node is not part of the ComfyUI-Impact-Pac
   * `Control Bridge` - This node modifies the state of the connected control nodes based on the `mode` and `behavior` . If there are nodes that require a change, the current execution is paused, the mute status is updated, and a new prompt queue is inserted. 
     * When the `mode` is `active`, it makes the connected control nodes active regardless of the behavior. 
     * When the `mode` is `Bypass/Mute`, it changes the state of the connected nodes based on whether the behavior is `Bypass` or `Mute`.
+    * When the `behavior` is `Stop` and the `mode` is not `active`, the nodes behind the bridge do not run, and neither do the nodes before it whose result only the bridge takes.
+    * The node works inside a subgraph and inside a loop. When it is the last node of a subgraph, the connected nodes are the ones behind the subgraph node.
     * **Limitation**: Due to these characteristics, it does not function correctly when the batch count exceeds 1. Additionally, it does not guarantee proper operation when the seed is randomized or when the state of nodes is altered by actions such as `Queue Trigger`, `Set Widget Value`, `Set Mute`, before the Control Bridge.
     * When utilizing this node, please structure the workflow in such a way that `Queue Trigger`, `Set Widget Value`, `Set Mute State`, and similar actions are executed at the end of the workflow.
     * If you want to change the value of the seed at each iteration, please ensure that Set Widget Value is executed at the end of the workflow instead of using randomization.
@@ -376,21 +407,29 @@ NOTE: The UltralyticsDetectorProvider node is not part of the ComfyUI-Impact-Pac
 * NOTE2: You can use this colab notebook [colab notebook](https://colab.research.google.com/github/ltdrdata/ComfyUI-Impact-Pack/blob/Main/notebook/comfyui_colab_impact_pack.ipynb) to launch it. This notebook automatically downloads the impact pack to the custom_nodes directory, installs the tested dependencies, and runs it.
 * NOTE3: If you create an empty file named `skip_download_model` in the `ComfyUI/custom_nodes/` directory, it will skip the model download step during the installation of the impact pack.
 
+### SAM2 (optional)
+SAM2 models (`sam2*.pt` in `SAMLoader`) need the `sam2` package of [facebookresearch/sam2](https://github.com/facebookresearch/sam2). It is not on PyPI and is not installed with `requirements.txt`. To use them, run this in the Impact Pack directory, with the Python of ComfyUI:
+```
+pip install -r requirements-sam2.txt
+```
+* `sam2` requires `torch>=2.5.1` and `torchvision>=0.20.1`. With an older version installed, pip replaces `torch` and `torchvision` with the default builds of PyPI, which may not be the build your GPU needs. Update `torch` first in that case.
+* Without the package, the rest of the Impact Pack works, and a detector that is run with a SAM2 model reports the command to install it.
+
 
 ## Package Dependencies (If you need to manual setup.)
 
 * pip install
    * segment-anything
    * scikit-image
-   * piexif 
-   * opencv-python
+   * piexif
+   * transformers
+   * opencv-python-headless
    * scipy
-   * numpy<2
+   * numpy
    * dill
    * matplotlib
+   * (optional) git+https://github.com/facebookresearch/sam2 - for SAM2 models, in `requirements-sam2.txt`
    * (optional) onnxruntime
-   * (deprecated) openmim      # for mim
-   * (deprecated) pycocotools  # for mim
    
 * linux packages (ubuntu)
   * libgl1-mesa-glx
@@ -404,6 +443,7 @@ NOTE: The UltralyticsDetectorProvider node is not part of the ComfyUI-Impact-Pac
   * sam_editor_model: Specify the SAM model for the SAM editor.
     * You can download various SAM models using ComfyUI-Manager.
     * Path to SAM model: `ComfyUI/models/sams`
+    * `SAMLoader (Impact)` and the SAM editor load `.pth`, `.pt` and `.safetensors` files of the original SAM models, such as the conversions at [kornia/sam](https://huggingface.co/kornia/sam). The file name selects the model: `vit_h`, `vit_l`, otherwise ViT-B.
   * `gpu_gaussian_blur` - defaults to `False` (CPU), also when absent. Keep it disabled when VRAM is not ample for the models you intend to use. If there is sufficient memory to spare beyond those models, set it to `True` to run mask blur on ComfyUI's selected compute device. Blur's temporary memory requirements depend on mask dimensions, kernel size and the convolution backend ([#1260](https://github.com/ltdrdata/ComfyUI-Impact-Pack/issues/1260)). Restart ComfyUI after changing this setting.
 ```
 [default]
@@ -510,9 +550,9 @@ hysts/[anime-face-detector](https://github.com/hysts/anime-face-detector) - Crea
 
 open-mmlab/[mmdetection](https://github.com/open-mmlab/mmdetection) - Object detection toolset. `dd-person_mask2former` was trained via transfer learning using their [R-50 Mask2Former instance segmentation model](https://github.com/open-mmlab/mmdetection/tree/master/configs/mask2former#instance-segmentation) as a base.
 
-biegert/[ComfyUI-CLIPSeg](https://github.com/biegert/ComfyUI-CLIPSeg) - This is a custom node that enables the use of CLIPSeg technology, which can find segments through prompts, in ComfyUI.
+biegert/ComfyUI-CLIPSeg, continued as time-river/[ComfyUI-CLIPSeg](https://github.com/time-river/ComfyUI-CLIPSeg) - This is a custom node that enables the use of CLIPSeg technology, which can find segments through prompts, in ComfyUI.
 
-BlenderNeok/[ComfyUI-TiledKSampler](https://github.com/BlenderNeko/ComfyUI_TiledKSampler) - The tile sampler allows high-resolution sampling even in places with low GPU VRAM.
+BlenderNeko/[ComfyUI-TiledKSampler](https://github.com/BlenderNeko/ComfyUI_TiledKSampler) - The tile sampler allows high-resolution sampling even in places with low GPU VRAM. Its sampler is included in `modules/thirdparty`.
 
 BlenderNeok/[ComfyUI_Noise](https://github.com/BlenderNeko/ComfyUI_Noise) - The noise injection feature relies on this function and slerp code for noise variation
 

@@ -1,6 +1,6 @@
 # ComfyUI-FeiHou-Easy-H3
 
-Standard-edition experimental feature: [Production Pack Loader](docs/production-packs.md#english-quick-start). Read a folder/ZIP Shotlist, apply per-shot prompts, audio ranges and referenced images, and advance with native queue increment.
+Standard-edition experimental feature: [Production Pack Loader](docs/production-packs.md#english-quick-start). Read a folder/ZIP Shotlist, apply per-shot prompts, audio ranges and referenced images, and run the whole pack from one queue click (the next shot is queued when one finishes).
 
 **English** | [中文](README.md)
 
@@ -50,6 +50,8 @@ Manager can run the bundled install hook. Manual ZIP users can open Easy H3 sett
 Custom APIs can be entered directly as complete HTTPS URLs, such as https://api.example.com/v1; no domain allow-list file is required. Configure the API key and models in the Easy H3 settings page. API keys remain in the local ComfyUI user directory and are not exported with workflows.
 
 External prompt APIs still require HTTPS. Local Ollama may use http://localhost:11434, 127.0.0.1, or ::1. API settings, model discovery, and immediate prompt-optimization routes remain available only from the machine running ComfyUI.
+
+These routes, dependency checks and reading a shot md by path accept only the machine running ComfyUI by default. For cloud deployments behind a reverse proxy, set `FEIHOU_EASY_H3_ALLOW_REMOTE=1` on the server or create an empty file `ComfyUI/user/default/ComfyUI-FeiHou-Easy-H3/allow_remote`, then restart ComfyUI. Anyone who can open that ComfyUI URL can then use the settings page: API keys stay hidden, but saved keys can be used for optimization and spend credit. Remote md reads are limited to ComfyUI's input and user folders; remote dependency installs also need `FEIHOU_EASY_H3_ALLOW_REMOTE_INSTALL=1`.
 
 The package uses unique FeiHouEasyH3* node IDs and dedicated prompt-optimizer routes, so it can be installed alongside the original project.
 

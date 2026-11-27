@@ -352,128 +352,46 @@ class Image_UpscaleModel:
 
     @classmethod
     def INPUT_TYPES(s):
-        upscale_model_list = ["None"] + folder_paths.get_filename_list("upscale_models")
-        upscale_pixel_list = ["None", "nearest-exact", "bilinear", "area", "bicubic", "lanczos"]
-        
-        return {"required":
-                    {"image": ("IMAGE",),
-                     "upscale_model": (upscale_model_list, ),
-                     "pixel_upscale": (upscale_pixel_list, {"default": "bilinear" }),
-                     "pixel_mode": (["rescale", "resize"],{"default": "resize" }),
-                     "pixel_rescale": ("FLOAT", {"default": 1, "min": 0.1, "max": 64.0, "step": 0.1}),
-                     "pixel_resize_long_side": ("INT", {"default": 1024, "min": 1, "max": 48000, "step": 1}),
-                     "rounding_modulus": ("INT", {"default": 8, "min": 0, "max": 1024, "step": 2}),
-                     }
-                }
+        return {"required": {
+            "image": ("IMAGE",),
+            "upscale_model": (["None"] + folder_paths.get_filename_list("upscale_models"),),
+            "upscale_output_scale": ("FLOAT", {
+                "default": 1.0,
+                "min": 0.5,
+                "max": 1.0,
+                "step": 0.05,
+                "tooltip": "最终倍数 = 当前系数 × 模型倍数",
+            }),
+        }}
 
     FUNCTION = "upscale"
     RETURN_TYPES = ("IMAGE",)
     RETURN_NAMES = ("image", )
     CATEGORY = "Apt_Preset/image/ImgResize"
-    DESCRIPTION = """
-    - 当upscale_model=None时，仅像素缩放
-    - 当upscale_pixel=None时，进模型缩放
-    - 当同时存在时，则先进行模型缩放，再进行像素缩放
-    """ 
+    DESCRIPTION = "模型放大后按指定系数使用 Lanczos 二次缩放。"
 
-    @classmethod
-    def apply_resize_image(cls, image: Image.Image, original_width, original_height, rounding_modulus, mode='scale', factor: float = 2.0, resize_long_side: int = 1024, resample='bicubic'):
-        if resample is None:
-            return image
-            
-        if mode == 'rescale':
-            new_width = int(original_width * factor)
-            new_height = int(original_height * factor)
-        else:
-            is_width_longer = original_width > original_height
-            
-            if is_width_longer:
-                scale_ratio = resize_long_side / original_width
-                new_width = resize_long_side
-                new_height = int(original_height * scale_ratio)
-            else:
-                scale_ratio = resize_long_side / original_height
-                new_height = resize_long_side
-                new_width = int(original_width * scale_ratio)
-        
-        m = rounding_modulus
-        if m != 0:
-            new_width = new_width if new_width % m == 0 else new_width + (m - new_width % m)
-            new_height = new_height if new_height % m == 0 else new_height + (m - new_height % m)
-        
-        resample_filters = {
-            'nearest': 0,
-            'bilinear': 2,
-            'bicubic': 3,
-            'lanczos': 1,
-            'area': Image.Resampling.BOX
-        }
-        if resample == "nearest-exact":
-            resample_type = Image.Resampling.NEAREST
-        else:
-            resample_type = Image.Resampling(resample_filters[resample])
-        
-        image = image.resize((new_width * 8, new_height * 8), resample=resample_type)
-        resized_image = image.resize((new_width, new_height), resample=resample_type)
-        
-        return resized_image
-
-    def upscale(self, image, upscale_model, rounding_modulus=8, pixel_mode="rescale", pixel_upscale="bilinear", pixel_rescale=2.0, pixel_resize_long_side=1024):
-        if upscale_model == "None" and pixel_upscale == "None":
-            raise ValueError(f"Select at least one scaling model or pixel scaling")
-
+    def upscale(self, image, upscale_model, upscale_output_scale=1.0):
+        if upscale_model == "None":
+            return (image,)
         alpha = image[..., 3:4].clone() if image.shape[-1] == 4 else None
         if alpha is not None:
             image = image[..., :3]
-        
-        if upscale_model != "None":
-            up_model = load_upscale_model(upscale_model)
-            up_image = upscale_with_model(up_model, image)
-        else:
-            up_image = image
-        
-        original_width, original_height = 0, 0
-        for img in image:
-            pil_img = tensor2pil(img)
-            original_width, original_height = pil_img.size
-            break
-        
-        scaled_images = []
-        for img in up_image:
-            pil_img = tensor2pil(img)
-            
-            if pixel_upscale != "None":
-                resized_pil = self.apply_resize_image(
-                    pil_img,
-                    original_width,
-                    original_height,
-                    rounding_modulus,
-                    pixel_mode,
-                    pixel_rescale,
-                    pixel_resize_long_side,
-                    pixel_upscale
-                )
-            else:
-                if upscale_model != "None":
-                    m = rounding_modulus
-                    if m != 0:
-                        current_width, current_height = pil_img.size
-                        new_width = current_width if current_width % m == 0 else current_width + (m - current_width % m)
-                        new_height = current_height if current_height % m == 0 else current_height + (m - current_height % m)
-                        resized_pil = pil_img.resize((new_width, new_height), Image.Resampling.BILINEAR)
-                    else:
-                        resized_pil = pil_img
-                else:
-                    resized_pil = pil_img
-            
-            scaled_images.append(pil2tensor(resized_pil))
-        
-        images_out = torch.cat(scaled_images, dim=0)
+
+        original_height, original_width = image.shape[1:3]
+        up_model = load_upscale_model(upscale_model)
+        images_out = upscale_with_model(up_model, image)
+        if float(upscale_output_scale) != 1.0:
+            model_scale = float(getattr(up_model, "scale", 1.0) or 1.0)
+            target_width = max(1, round(original_width * model_scale * float(upscale_output_scale)))
+            target_height = max(1, round(original_height * model_scale * float(upscale_output_scale)))
+            images_out = common_upscale(
+                images_out.movedim(-1, 1), target_width, target_height, "lanczos", "disabled"
+            ).movedim(1, -1)
         if alpha is not None:
             if alpha.shape[1:3] != images_out.shape[1:3]:
                 alpha = common_upscale(
                     alpha.movedim(-1, 1), images_out.shape[2], images_out.shape[1],
-                    "bilinear", "disabled",
+                    "lanczos", "disabled",
                 ).movedim(1, -1)
             alpha = alpha.to(device=images_out.device, dtype=images_out.dtype)
             images_out = torch.cat((images_out[..., :3], alpha), dim=-1)
@@ -5019,7 +4937,7 @@ class Image_transform_layer_visual:
                 m_crop = None
             fg_rgba = to_rgba_pil(fg_crop_np, m_crop)
             fg_scaled = fg_rgba.resize((rect_w, rect_h), Image.LANCZOS)
-            fg_rot = fg_scaled.rotate(rot, resample=Image.BICUBIC, expand=True)
+            fg_rot = fg_scaled.rotate(-rot, resample=Image.BICUBIC, expand=True)
             if opacity < 1.0:
                 r, g, b, a = fg_rot.split()
                 a = a.point(lambda p: int(p * opacity))
@@ -5745,6 +5663,403 @@ class Image_expand_canvase_visual:
 
 
 
+
+
+
+
+
+#region--------------------------------
+
+
+import os
+import uuid
+import numpy as np
+import torch
+import torch.nn.functional as F
+from PIL import Image
+
+try:
+    import folder_paths
+except Exception:
+    folder_paths = None
+
+# ------------------------------------------------------------------
+# 常量（按算法语义重建，可按需调整）
+# ------------------------------------------------------------------
+_MIN_ANCHOR_PCT     = 0.02   # 遮罩外可靠区最小占比，低于则直接返回编辑图
+_RANGE_DOWNSCALE    = 8      # 对比度测范围时的降采样倍数
+_RANGE_CLIP_PCT     = 0.05   # 测范围时的上下截断百分位
+_RANGE_CLAMP        = (0.7, 1.5)  # 对比度拉伸倍数 clamp
+_PREVIEW_MAX_SIDE   = 512
+_PREVIEW_WEBP_QUALITY = 92
+_PREVIEW_WEBP_METHOD = 6
+
+# ------------------------------------------------------------------
+# 基础工具
+# ------------------------------------------------------------------
+def _to_bhwc(x):
+    """ComfyUI IMAGE -> BHWC float；MASK(BHW) 自动补为 BHW1。"""
+    x = x.float()
+    if x.dim() == 3:                      # BHW
+        x = x.unsqueeze(-1)
+    elif x.dim() == 4 and x.shape[-1] not in (1, 3, 4) and x.shape[1] in (1, 3, 4):
+        x = x.permute(0, 2, 3, 1)         # NCHW -> NHWC
+    return x.contiguous()
+
+
+def _split_rgb_alpha(x):
+    if x.shape[-1] == 4:
+        return x[..., :3], x[..., 3:]
+    return x, None
+
+
+def _merge_rgb_alpha(rgb, alpha):
+    if alpha is not None:
+        return torch.cat([rgb, alpha], dim=-1)
+    return rgb
+
+
+def _mask_to_bhw1(mask, B, H, W):
+    mask = mask.float()
+    if mask.dim() == 2:
+        mask = mask.unsqueeze(0)
+    if mask.dim() == 4 and mask.shape[1] == 1:
+        mask = mask.permute(0, 2, 3, 1)
+    elif mask.dim() == 3:
+        mask = mask.unsqueeze(-1)
+    if mask.shape[1] != H or mask.shape[2] != W:
+        mask = F.interpolate(mask.permute(0, 3, 1, 2), size=(H, W),
+                             mode="bilinear", align_corners=False).permute(0, 2, 3, 1)
+    if mask.shape[0] == 1 and B > 1:
+        mask = mask.expand(B, -1, -1, -1)
+    elif mask.shape[0] != B:
+        mask = mask[:1].expand(B, -1, -1, -1)
+    return mask.clamp(0, 1)
+
+
+def _gaussian_kernel_1d(sigma, device, dtype):
+    radius = max(int(round(sigma * 3)), 1)
+    x = torch.arange(-radius, radius + 1, device=device, dtype=dtype)
+    k = torch.exp(-(x ** 2) / (2.0 * sigma * sigma))
+    return k / k.sum()
+
+
+def _gaussian_blur(x, sigma):
+    """x: NCHW，对每个通道独立做二维高斯。"""
+    k1 = _gaussian_kernel_1d(sigma, x.device, x.dtype)
+    k2 = k1[:, None] * k1[None, :]
+    pad = k2.shape[0] // 2
+    C = x.shape[1]
+    weight = k2.view(1, 1, k2.shape[0], k2.shape[0]).expand(C, 1, k2.shape[0], k2.shape[0]).contiguous()
+    return F.conv2d(x, weight, padding=pad, groups=C)
+
+
+# ------------------------------------------------------------------
+# 形态学（BHW1）
+# ------------------------------------------------------------------
+def _erode(x, k):
+    p = k // 2
+    return 1.0 - F.max_pool2d(1.0 - x, kernel_size=k, stride=1, padding=p)
+
+
+def _dilate(x, k):
+    p = k // 2
+    return F.max_pool2d(x, kernel_size=k, stride=1, padding=p)
+
+
+def _morph(M, op, k):
+    if k <= 1:
+        return M
+    if k % 2 == 0:
+        k += 1
+    x = M.permute(0, 3, 1, 2).contiguous()
+    if op == "dilate":
+        x = _dilate(x, k)
+    elif op == "erode":
+        x = _erode(x, k)
+    elif op == "open":
+        x = _dilate(_erode(x, k), k)
+    elif op == "close":
+        x = _erode(_dilate(x, k), k)
+    return x.permute(0, 2, 3, 1)
+
+
+def _feather_mask_fast(M, feather):
+    if feather <= 0:
+        return M
+    x = M.permute(0, 3, 1, 2).contiguous()
+    x = _gaussian_blur(x, max(feather / 3.0, 0.6))
+    return x.permute(0, 2, 3, 1)
+
+
+# ------------------------------------------------------------------
+# 自动像素差异遮罩检测
+# ------------------------------------------------------------------
+def _auto_detect_mask(I0, I1, threshold, expand):
+    """逐像素差异 -> 阈值 -> 开运算去噪 -> 闭运算补洞 -> 膨胀留边。"""
+    diff = (I0 - I1).abs().mean(dim=-1, keepdim=True)   # BHW1
+    M = (diff > threshold).float()
+    M = _morph(M, "open", 13)
+    M = _morph(M, "close", 15)
+    if expand > 0:
+        M = _morph(M, "dilate", expand)
+    return M
+
+
+# ------------------------------------------------------------------
+# 遮罩外逐通道仿射
+# ------------------------------------------------------------------
+def _compute_affine_params(I0, I1, A):
+    """用遮罩外像素按通道最小二乘求 out = scale*in + shift。返回 (B,3) 数组。"""
+    w = A[..., 0]                                     # BHW
+    B = w.shape[0]
+    scale = torch.ones(B, 3, device=I0.device, dtype=I0.dtype)
+    shift = torch.zeros(B, 3, device=I0.device, dtype=I0.dtype)
+    for bi in range(B):
+        m = w[bi] > 0.5
+        if int(m.sum().item()) < 16:
+            continue
+        for c in range(3):
+            x = I1[bi, :, :, c][m].float()
+            y = I0[bi, :, :, c][m].float()
+            xm = x.mean(); ym = y.mean()
+            var = ((x - xm) ** 2).sum()
+            if var.item() < 1e-8:
+                continue
+            a = ((x - xm) * (y - ym)).sum() / var
+            scale[bi, c] = a
+            shift[bi, c] = ym - a * xm
+    return scale, shift
+
+
+def _apply_affine(I, scale, shift):
+    out = I.clone()
+    B = I.shape[0]
+    for bi in range(B):
+        for c in range(3):
+            out[bi, :, :, c] = I[bi, :, :, c] * scale[bi, c] + shift[bi, c]
+    return out
+
+
+# ------------------------------------------------------------------
+
+class Image_detail_recover:
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "image_original": ("IMAGE",),
+                "image_edited": ("IMAGE",),
+                "threshold": ("FLOAT", {
+                    "default": 0.08, "min": 0.0, "max": 1.0, "step": 0.01,
+                }),
+                "expand": ("INT", {
+                    "default": 48, "min": 0, "max": 128, "step": 1,
+                }),
+                "feather": ("INT", {
+                    "default": 24, "min": 0, "max": 128, "step": 1,
+                }),
+            },
+            "optional": {
+                "mask": ("MASK",),
+            },
+        }
+
+    RETURN_TYPES = ("IMAGE", "MASK")
+    RETURN_NAMES = ("image", "mask")
+    FUNCTION = "run"
+    CATEGORY = "Apt_Preset/image"
+
+    def run(self, image_original, image_edited,
+            threshold, expand, feather, mask=None):
+
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+        I0_raw = _to_bhwc(image_original).float().to(device)
+        I1_raw = _to_bhwc(image_edited).float().to(device)
+
+        I0_rgb, I0_alpha = _split_rgb_alpha(I0_raw)
+        I1_rgb, I1_alpha = _split_rgb_alpha(I1_raw)
+
+        B = max(I0_rgb.shape[0], I1_rgb.shape[0])
+        if I0_rgb.shape[0] == 1 and B > 1:
+            I0_rgb = I0_rgb.expand(B, -1, -1, -1)
+            if I0_alpha is not None:
+                I0_alpha = I0_alpha.expand(B, -1, -1, -1)
+        if I1_rgb.shape[0] == 1 and B > 1:
+            I1_rgb = I1_rgb.expand(B, -1, -1, -1)
+            if I1_alpha is not None:
+                I1_alpha = I1_alpha.expand(B, -1, -1, -1)
+
+        H, W = I1_rgb.shape[1], I1_rgb.shape[2]
+        if I0_rgb.shape[1] != H or I0_rgb.shape[2] != W:
+            I0_rgb = F.interpolate(
+                I0_rgb.permute(0, 3, 1, 2), size=(H, W),
+                mode="bilinear", align_corners=False,
+            ).permute(0, 2, 3, 1)
+            if I0_alpha is not None:
+                I0_alpha = F.interpolate(
+                    I0_alpha.permute(0, 3, 1, 2), size=(H, W),
+                    mode="nearest",
+                ).permute(0, 2, 3, 1)
+
+        I0 = I0_rgb
+        I1 = I1_rgb
+
+        if mask is None:
+            M = _auto_detect_mask(I0, I1, threshold, expand)
+        else:
+            M = _mask_to_bhw1(mask.to(device), B, H, W)
+
+        M_stat = (M > 0.5).float()
+        A = 1.0 - M_stat
+        anchor_ratio = A.mean().item()
+
+        if anchor_ratio < _MIN_ANCHOR_PCT:
+            I1_ranged = I1
+        else:
+            scale, shift = _compute_affine_params(I0, I1, A)
+            I1_corr = _apply_affine(I1, scale, shift).clamp(0, 1)
+            I1_ranged = self._restore_contrast_by_anchor(I0, I1_corr, A)
+        M_feather = _feather_mask_fast(M, feather) if feather > 0 else M
+        out_rgb = (M_feather * I1_ranged + (1.0 - M_feather) * I0).clamp(0, 1)
+
+        out_alpha = None
+        if I0_alpha is not None or I1_alpha is not None:
+            original_alpha = I0_alpha if I0_alpha is not None else torch.ones_like(M)
+            edited_alpha = I1_alpha if I1_alpha is not None else torch.ones_like(M)
+            out_alpha = M_feather * edited_alpha + (1.0 - M_feather) * original_alpha
+        return self._finish(out_rgb, out_alpha, M, preview_rgb=I0)
+
+    # --------------------------------------------------------
+    # 遮罩外前后对比测范围拉伸倍数 a，围绕编辑图自身黑场反转，作用于全图
+    # --------------------------------------------------------
+    def _restore_contrast_by_anchor(self, I0, I1_corr, A):
+        """
+        用遮罩外（可靠区）对比 I0 与 I1_corr 的主体黑/白场，
+        估计编辑图相对原图的对比度拉伸倍数 a，
+        然后围绕 I1_corr 自身黑场把整张图的跨度缩回 /a。
+        不分通道、无外部参数。围绕编辑图自身黑场而非原图黑场，
+        避免遮罩内外原始范围不同时被错误钉到原图绝对范围。
+        """
+        B, H, W, _ = I0.shape
+        device = I0.device
+
+        ds = _RANGE_DOWNSCALE
+        sh, sw = max(H // ds, 1), max(W // ds, 1)
+
+        def _down(x):
+            return F.interpolate(
+                x.permute(0, 3, 1, 2), size=(sh, sw),
+                mode="bilinear", align_corners=False,
+            ).permute(0, 2, 3, 1)
+
+        I0_s = _down(I0)
+        I1_s = _down(I1_corr)
+        A_s = _down(A)                                  # (B,sh,sw,1)
+
+        def _weighted_q(vals, w, q):
+            order = torch.argsort(vals)
+            v = vals[order]
+            ww = w[order]
+            cum = torch.cumsum(ww, 0)
+            total = cum[-1]
+            if total.item() <= 0:
+                return None
+            target = total * q
+            idx = torch.searchsorted(cum, target).clamp(0, len(v) - 1)
+            return v[idx]
+
+        out = I1_corr.clone()
+        clip_pct = _RANGE_CLIP_PCT
+        for bi in range(B):
+            w = A_s[bi, ..., 0].reshape(-1)
+            if w.sum().item() < 32:
+                continue
+            # 统一（不分通道）：用三通道均值灰度测范围，保证色调关系不变
+            g0 = I0_s[bi].mean(dim=-1).reshape(-1)
+            g1 = I1_s[bi].mean(dim=-1).reshape(-1)
+
+            L0 = _weighted_q(g0, w, clip_pct)
+            H0 = _weighted_q(g0, w, 1.0 - clip_pct)
+            L1 = _weighted_q(g1, w, clip_pct)
+            H1 = _weighted_q(g1, w, 1.0 - clip_pct)
+            if L0 is None or L1 is None:
+                continue
+
+            span0 = H0 - L0
+            span1 = H1 - L1
+            if span0.item() < 1e-3 or span1.item() < 1e-3:
+                continue
+
+            a = (span1 / span0).clamp(*_RANGE_CLAMP)
+
+            # 围绕 I1_corr 自身黑场 L1 反转拉伸倍数，作用于全图（含遮罩内）
+            out[bi] = ((I1_corr[bi] - L1) / a + L1).clamp(0, 1)
+
+        return out
+
+    def _finish(self, out_rgb, out_alpha, M, preview_rgb=None):
+        # 输出与预览统一回 CPU（ComfyUI 期望 CPU IMAGE/MASK）
+        out = _merge_rgb_alpha(out_rgb, out_alpha).cpu()
+        M_cpu = M.cpu()
+        preview_src = preview_rgb.cpu() if preview_rgb is not None else out
+        preview = self._save_preview(preview_src, M_cpu)
+        return {
+            "ui": {"images": preview},
+            "result": (out, M_cpu.squeeze(-1)),
+        }
+
+    def _save_preview(self, preview_src, M):
+        try:
+            if folder_paths is None:
+                return []
+            temp_dir = folder_paths.get_temp_directory()
+            os.makedirs(temp_dir, exist_ok=True)
+            items = []
+
+            # 结果图：WebP + 最大边 ≤ 512
+            r = preview_src[0, ..., :3].detach().cpu().numpy()
+            r_u8 = (r * 255).clip(0, 255).astype(np.uint8)
+            r_img = Image.fromarray(r_u8, mode="RGB")
+            if max(r_img.size) > _PREVIEW_MAX_SIDE:
+                scale = _PREVIEW_MAX_SIDE / max(r_img.size)
+                new_size = (
+                    max(1, int(round(r_img.size[0] * scale))),
+                    max(1, int(round(r_img.size[1] * scale))),
+                )
+                r_img = r_img.resize(new_size, Image.LANCZOS)
+            r_name = f"bluebox_result_{uuid.uuid4().hex[:8]}.webp"
+            r_img.save(
+                os.path.join(temp_dir, r_name),
+                "WEBP",
+                quality=_PREVIEW_WEBP_QUALITY,
+                method=_PREVIEW_WEBP_METHOD,
+            )
+            items.append({"filename": r_name, "subfolder": "", "type": "temp"})
+
+            # 遮罩图：PNG + 最大边 ≤ 512 + NEAREST（保留硬边）
+            m = M[0, ..., 0].detach().cpu().numpy()
+            m_u8 = (m * 255).clip(0, 255).astype(np.uint8)
+            m_img = Image.fromarray(m_u8, mode="L")
+            if max(m_img.size) > _PREVIEW_MAX_SIDE:
+                scale = _PREVIEW_MAX_SIDE / max(m_img.size)
+                new_size = (
+                    max(1, int(round(m_img.size[0] * scale))),
+                    max(1, int(round(m_img.size[1] * scale))),
+                )
+                m_img = m_img.resize(new_size, Image.NEAREST)
+            m_name = f"bluebox_mask_{uuid.uuid4().hex[:8]}.png"
+            m_img.save(os.path.join(temp_dir, m_name))
+            items.append({"filename": m_name, "subfolder": "", "type": "temp"})
+
+            return items
+        except Exception as e:
+            print(f"[mask_diff_pixel] 预览保存失败: {e}")
+            return []
+
+#endregion--------------------------------
 
 
 

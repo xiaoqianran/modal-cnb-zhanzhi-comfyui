@@ -257,7 +257,7 @@ class latent_image2noise:
         )),)
 
 
-class xxlatent_Image2Noise:
+class XXlatent_image2noise:
     @classmethod
     def INPUT_TYPES(s):
         return {
@@ -269,20 +269,14 @@ class xxlatent_Image2Noise:
                 "saturation": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 100.0, "step": 0.1 }),
                 "contrast": ("FLOAT", {"default": 10.0, "min": 0.0, "max": 100.0, "step": 0.1 }),
                 "blur": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 10.0, "step": 0.1 }),
-                "mask_strength": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "step": 0.01 }),
-                "mask_scale_diff": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 1.0, "step": 0.01 }),
-                "mask_contrast": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 100.0, "step": 0.1 }),
             },
-            "optional": {
-                "mask": ("MASK",),
-            }
         }
 
     RETURN_TYPES = ("IMAGE",)
     FUNCTION = "execute"
     CATEGORY = "Apt_Preset/chx_tool/latent"
 
-    def execute(self, image, noise_size, color_noise, mask_strength, mask_scale_diff, mask_contrast, noise_strenght, saturation, contrast, blur, mask=None):
+    def execute(self, image, noise_size, color_noise, noise_strenght, saturation, contrast, blur):
         torch.manual_seed(0)
 
         elastic_alpha = max(image.shape[1], image.shape[2])# * noise_size
@@ -291,29 +285,6 @@ class xxlatent_Image2Noise:
         blur_size = int(6 * blur+1)
         if blur_size % 2 == 0:
             blur_size+= 1
-
-        if mask is None:
-            noise_mask = image
-        else:
-            noise_mask=mask.reshape((-1, 1, mask.shape[-2], mask.shape[-1])).movedim(1, -1).expand(-1, -1, -1, 3)
-
-        
-        # increase contrast of the mask
-        if mask_contrast != 1:
-            noise_mask = T.ColorJitter(contrast=(mask_contrast,mask_contrast))(noise_mask.permute([0, 3, 1, 2])).permute([0, 2, 3, 1])
-
-        # Ensure noise mask is the same size as the image
-        if noise_mask.shape[1:] != image.shape[1:]:
-            noise_mask = F.interpolate(noise_mask.permute([0, 3, 1, 2]), size=(image.shape[1], image.shape[2]), mode='bicubic', align_corners=False)
-            noise_mask = noise_mask.permute([0, 2, 3, 1])
-        # Ensure we have the same number of masks and images
-        if noise_mask.shape[0] > image.shape[0]:
-            noise_mask = noise_mask[:image.shape[0]]
-        else:
-            noise_mask = torch.cat((noise_mask, noise_mask[-1:].repeat((image.shape[0]-noise_mask.shape[0], 1, 1, 1))), dim=0)
-
-        # Convert mask to grayscale mask
-        noise_mask = noise_mask.mean(dim=3).unsqueeze(-1)
 
         # add color noise
         imgs = image.clone().permute([0, 3, 1, 2])
@@ -324,7 +295,7 @@ class xxlatent_Image2Noise:
             imgs = imgs + color_noise
             imgs = imgs.clamp(0, 1)
 
-        # create fine and coarse noise
+        # create noise
         fine_noise = []
         for n in imgs:
             avg_color = n.mean(dim=[1,2])
@@ -342,23 +313,8 @@ class xxlatent_Image2Noise:
         fine_noise = fine_noise.permute([0, 2, 3, 1])
         #fine_noise = torch.stack(fine_noise, dim=0)
         #fine_noise = pb(fine_noise)
-        mask_scale_diff = min(mask_scale_diff, 0.99)
-        if mask_scale_diff > 0:
-            coarse_noise = F.interpolate(fine_noise.permute([0, 3, 1, 2]), scale_factor=1-mask_scale_diff, mode='area')
-            coarse_noise = F.interpolate(coarse_noise, size=(fine_noise.shape[1], fine_noise.shape[2]), mode='bilinear', align_corners=False)
-            coarse_noise = coarse_noise.permute([0, 2, 3, 1])
-        else:
-            coarse_noise = fine_noise
-
-        output = (1 - noise_mask) * coarse_noise + noise_mask * fine_noise
-
-        if mask_strength < 1:
-            noise_mask = noise_mask.pow(mask_strength)
-            noise_mask = torch.nan_to_num(noise_mask).clamp(0, 1)
-        output = noise_mask * output + (1 - noise_mask) * image
-
         # apply noise to image
-        output = output * noise_strenght + image * (1 - noise_strenght)
+        output = fine_noise * noise_strenght + image * (1 - noise_strenght)
         output = output.clamp(0, 1)
 
         return (output, )

@@ -1,5 +1,5 @@
 {
-  "frontend_version": "1.57.6",
+  "frontend_version": "1.59.10",
   "created_via": "Chrome node search and native workflow Export",
   "nodes": [
     {
@@ -2581,6 +2581,10 @@
           "value": "never"
         },
         {
+          "name": "alpha_as_mask",
+          "value": false
+        },
+        {
           "name": "$$canvas-image-preview",
           "value": ""
         }
@@ -3993,6 +3997,105 @@
         {
           "name": "base_prompt",
           "value": "masterpiece, best quality, very aesthetic, absurdres, 1girl"
+        },
+        {
+          "name": "seed",
+          "value": 0
+        },
+        {
+          "name": "control_after_generate",
+          "value": "randomize"
+        }
+      ]
+    },
+    {
+      "id": "200",
+      "type": "DetailerAdvancedOptionsHook",
+      "widgets": [
+        {
+          "name": "return_by_cycle_step",
+          "value": false
+        },
+        {
+          "name": "vae_encode_mode",
+          "value": "inherit"
+        },
+        {
+          "name": "vae_decode_mode",
+          "value": "inherit"
+        },
+        {
+          "name": "vae_tile_size",
+          "value": 512
+        },
+        {
+          "name": "vae_tile_overlap",
+          "value": 64
+        },
+        {
+          "name": "return_upscaled_crops",
+          "value": false
+        }
+      ]
+    },
+    {
+      "id": "201",
+      "type": "ImpactAssembleSEGSList",
+      "widgets": []
+    },
+    {
+      "id": "202",
+      "type": "ImpactDecomposeSEGSList",
+      "widgets": []
+    },
+    {
+      "id": "203",
+      "type": "ImpactSAM3VideoDetectorSEGS",
+      "widgets": [
+        {
+          "name": "bbox_threshold",
+          "value": 0.5
+        },
+        {
+          "name": "crop_factor",
+          "value": 3
+        },
+        {
+          "name": "drop_size",
+          "value": 10
+        }
+      ]
+    },
+    {
+      "id": "204",
+      "type": "ImpactSEGSToBoundingBoxes",
+      "widgets": []
+    },
+    {
+      "id": "205",
+      "type": "ImpactBoundingBoxesToSEGS",
+      "widgets": [
+        {
+          "name": "crop_factor",
+          "value": 3
+        }
+      ]
+    },
+    {
+      "id": "206",
+      "type": "TextWildcardSource",
+      "widgets": [
+        {
+          "name": "category",
+          "value": "test_encoding_emoji"
+        },
+        {
+          "name": "text_wildcard",
+          "value": "🌸🌺🌼🌻🌷🌹🥀🏵️💐🌾"
+        },
+        {
+          "name": "mode",
+          "value": "fixed"
         },
         {
           "name": "seed",

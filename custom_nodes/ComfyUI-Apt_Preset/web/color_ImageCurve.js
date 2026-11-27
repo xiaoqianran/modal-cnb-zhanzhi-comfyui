@@ -2171,6 +2171,19 @@ app.registerExtension({
                     };
                 };
 
+                const cornerAt = (m, rx, ry, rw, rh) => {
+                    const hit = 14;
+                    const corners = [
+                        { x: rx, y: ry, sx: -1, sy: -1 },
+                        { x: rx + rw, y: ry, sx: 1, sy: -1 },
+                        { x: rx, y: ry + rh, sx: -1, sy: 1 },
+                        { x: rx + rw, y: ry + rh, sx: 1, sy: 1 },
+                    ];
+                    return corners.find((corner) =>
+                        Math.abs(m.x - corner.x) <= hit && Math.abs(m.y - corner.y) <= hit
+                    ) || null;
+                };
+
                 canvas.addEventListener("mousedown", (e) => {
                     if (e.button !== 0) return;
                     const ir = getImageRectOnCanvas();

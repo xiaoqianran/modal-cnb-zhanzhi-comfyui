@@ -293,7 +293,7 @@ class AD_scail2_generate:
     RETURN_TYPES = ("RUN_CONTEXT", "IMAGE", "VIDEO", "VIDEO")
     RETURN_NAMES = ("context", "bridge_image", "segment_video", "merged_video")
     FUNCTION = "execute"
-    CATEGORY = "Apt_Preset/AD"
+    CATEGORY = "Apt_Preset/AD/😺backup"
     DESCRIPTION = "Generate one Wan SCAIL-2 segment per flow stage, carry only tail frames, and concatenate saved MP4 segments."
 
     @classmethod
@@ -519,7 +519,7 @@ class AD_scail2_generate_refine:
     RETURN_TYPES = ("IMAGE", "VIDEO", "VIDEO")
     RETURN_NAMES = ("bridge_image", "segment_video", "merged_video")
     FUNCTION = "execute"
-    CATEGORY = "Apt_Preset/AD"
+    CATEGORY = "Apt_Preset/AD/😺backup"
     DESCRIPTION = "Pixel-refine a SCAIL-2 stage and carry its refined tail through flow data2."
 
     @classmethod

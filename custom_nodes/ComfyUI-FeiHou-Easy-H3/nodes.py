@@ -19,6 +19,8 @@ import threading
 import uuid
 import hashlib
 import base64
+import contextlib
+import contextvars
 import asyncio
 import gc
 import json
@@ -27,6 +29,7 @@ import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import lru_cache
@@ -48,6 +51,8 @@ from . import local_llm
 from . import local_dependencies
 from . import media_options
 from . import refmod_compat
+from . import remake as remake_mode
+from . import timed_prompt
 from .production_pack import SHOT_TYPE, register_routes as register_production_pack_routes
 from .shot_prompts import register_routes as register_shot_md_routes
 
@@ -1396,7 +1401,7 @@ def _optimizer_runtime_frames(value: Any, media_type: str) -> list[Any]:
         frames, _audio, _fps = _video_parts(value)
         count = int(frames.shape[0])
         indexes = sorted({0, count // 2, count - 1})[:PROMPT_OPTIMIZER_VIDEO_SAMPLE_COUNT] if count else []
-        frames = frames[indexes]
+        frames = media_options.as_float_frames(frames[indexes])
     else:
         return []
     pixels = (frames[..., :3].detach().float().clamp(0, 1) * 255).round().to(torch.uint8).cpu().numpy()
@@ -1796,11 +1801,47 @@ def _is_loopback_web_request(request: Any) -> bool:
     return False
 
 
-def _local_only_route_response(web: Any):
-    return web.json_response(
-        {"ok": False, "error": "This Easy H3 settings route is available only from the local ComfyUI host."},
-        status=403,
-    )
+REMOTE_ACCESS_ENV = "FEIHOU_EASY_H3_ALLOW_REMOTE"
+REMOTE_INSTALL_ENV = "FEIHOU_EASY_H3_ALLOW_REMOTE_INSTALL"
+REMOTE_ACCESS_FILE = "allow_remote"
+
+
+def _env_flag(name: str) -> bool:
+    return str(os.environ.get(name, "")).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _remote_access_enabled() -> bool:
+    """Cloud pods reach ComfyUI through a reverse proxy, so the peer is never loopback.
+
+    Off by default.  On with FEIHOU_EASY_H3_ALLOW_REMOTE=1 or an ``allow_remote``
+    file next to prompt_optimizer.json.  A forwarded client IP is never trusted.
+    """
+    if _env_flag(REMOTE_ACCESS_ENV):
+        return True
+    try:
+        return os.path.isfile(os.path.join(_prompt_optimizer_config_directory(), REMOTE_ACCESS_FILE))
+    except Exception:
+        return False
+
+
+def _web_access_allowed(request: Any) -> bool:
+    return _is_loopback_web_request(request) or _remote_access_enabled()
+
+
+def _remote_install_allowed(request: Any) -> bool:
+    """Dependency install runs pip, so a remote browser needs a second switch."""
+    return _is_loopback_web_request(request) or (_remote_access_enabled() and _env_flag(REMOTE_INSTALL_ENV))
+
+
+def _local_only_route_response(web: Any, install: bool = False):
+    if install and _remote_access_enabled():
+        error = (f"远程安装依赖默认关闭：请在 ComfyUI 服务端设置环境变量 {REMOTE_INSTALL_ENV}=1 后重启，"
+                 "或在服务器上安装。")
+    else:
+        error = ("这个 Easy H3 设置接口默认只允许运行 ComfyUI 的本机访问。云端（反向代理）使用时，"
+                 f"请在服务端设置环境变量 {REMOTE_ACCESS_ENV}=1，或创建文件 "
+                 f"ComfyUI/user/default/ComfyUI-FeiHou-Easy-H3/{REMOTE_ACCESS_FILE}，然后重启 ComfyUI。")
+    return web.json_response({"ok": False, "error": error}, status=403)
 
 
 def _register_prompt_optimizer_route() -> bool:
@@ -1814,7 +1855,7 @@ def _register_prompt_optimizer_route() -> bool:
         return bool(getattr(_register_prompt_optimizer_route, "_registered", False))
 
     register_production_pack_routes(routes, _is_loopback_web_request)
-    register_shot_md_routes(routes, _is_loopback_web_request)
+    register_shot_md_routes(routes, _is_loopback_web_request, _remote_access_enabled)
 
     @routes.get("/feihou_easy_h3/media/probe")
     async def _probe_media(request):
@@ -1840,7 +1881,7 @@ def _register_prompt_optimizer_route() -> bool:
 
     @routes.get("/feihou_easy_h3/local_dependencies")
     async def _local_dependencies_check(request):
-        if not _is_loopback_web_request(request):
+        if not _web_access_allowed(request):
             return _local_only_route_response(web)
         try:
             profile = request.query.get("profile", "all")
@@ -1853,14 +1894,14 @@ def _register_prompt_optimizer_route() -> bool:
 
     @routes.get("/feihou_easy_h3/local_dependencies/install")
     async def _local_dependencies_install_status(request):
-        if not _is_loopback_web_request(request):
-            return _local_only_route_response(web)
+        if not _remote_install_allowed(request):
+            return _local_only_route_response(web, install=True)
         return web.json_response({"ok": True, "job": local_dependencies.job_status()})
 
     @routes.post("/feihou_easy_h3/local_dependencies/install")
     async def _local_dependencies_install(request):
-        if not _is_loopback_web_request(request):
-            return _local_only_route_response(web)
+        if not _remote_install_allowed(request):
+            return _local_only_route_response(web, install=True)
         origin = request.headers.get("Origin", "")
         if (request.headers.get("X-FeiHou-Dependency-Install") != "1" or
                 request.headers.get("Sec-Fetch-Site") == "cross-site" or
@@ -1892,13 +1933,13 @@ def _register_prompt_optimizer_route() -> bool:
 
     @routes.get("/feihou_easy_h3/prompt_optimizer_settings")
     async def _prompt_optimizer_settings_get(request):
-        if not _is_loopback_web_request(request):
+        if not _web_access_allowed(request):
             return _local_only_route_response(web)
         return web.json_response({"ok": True, "settings": _public_prompt_optimizer_config(_read_prompt_optimizer_config())})
 
     @routes.post("/feihou_easy_h3/prompt_optimizer_settings")
     async def _prompt_optimizer_settings_post(request):
-        if not _is_loopback_web_request(request):
+        if not _web_access_allowed(request):
             return _local_only_route_response(web)
         try:
             payload = await request.json()
@@ -1909,7 +1950,7 @@ def _register_prompt_optimizer_route() -> bool:
 
     @routes.get("/feihou_easy_h3/providers/{provider_id}/models")
     async def _prompt_optimizer_provider_models(request):
-        if not _is_loopback_web_request(request):
+        if not _web_access_allowed(request):
             return _local_only_route_response(web)
         try:
             provider_id = _safe_config_id(request.match_info.get("provider_id"), "provider")
@@ -1931,7 +1972,7 @@ def _register_prompt_optimizer_route() -> bool:
 
     @routes.get("/feihou_easy_h3/loras")
     async def _feihou_easy_h3_loras(request):
-        if not _is_loopback_web_request(request):
+        if not _web_access_allowed(request):
             return _local_only_route_response(web)
         try:
             return web.json_response({"ok": True, "loras": folder_paths.get_filename_list("loras")})
@@ -1940,7 +1981,7 @@ def _register_prompt_optimizer_route() -> bool:
 
     @routes.post("/feihou_easy_h3/prompt_optimize")
     async def _prompt_optimize(request):
-        if not _is_loopback_web_request(request):
+        if not _web_access_allowed(request):
             return _local_only_route_response(web)
         try:
             payload = await request.json()
@@ -2544,6 +2585,8 @@ class MiniMaxH3Context:
     # Setup fed by 分镜提示词: conditioning and latent are placeholders that only
     # 动作迁移分段 replaces with each segment's window.
     motion_placeholder: bool = False
+    # H3 动作迁移预处理 (dict or None): remake, face_blur (None / 1-5 / "auto"), face_detector.
+    motion_preprocess: Any = None
 
 
 @dataclass(frozen=True)
@@ -3157,7 +3200,7 @@ def _resize_video_frames(frames: torch.Tensor, width: int, height: int) -> torch
     the CPU lanczos of ``h3._resize`` for a 1080p window); without one it falls
     back to that lanczos.
     """
-    frames = frames[..., :3]
+    frames = media_options.as_float_frames(frames[..., :3])
     if int(frames.shape[2]) == width and int(frames.shape[1]) == height:
         return frames
     if not torch.cuda.is_available():
@@ -3232,7 +3275,7 @@ def _window_reference_items(items: list[_MediaInput], start: int, count: int,
         if end is not None:
             last = min(last, max(0, int(end) - 1))
         indexes = (torch.arange(start, start + count).clamp(min=0, max=last) - offset).clamp(min=0, max=frames.shape[0] - 1)
-        frames = frames[indexes]
+        frames = media_options.as_float_frames(frames[indexes])
         size = (video_sizes or {}).get(ordinal)
         source_w, source_h = int(frames.shape[2]), int(frames.shape[1])
         target = None
@@ -3275,13 +3318,13 @@ def _segment_source_window(items: list[_MediaInput]):
         frames, _audio, fps = _video_parts(video.value)
         if _is_windowed(video.value):
             first = max(0, int(start) - _frame_offset(video.value))
-            return frames[first:first + int(count)]
+            return media_options.as_float_frames(frames[first:first + int(count)])
         total = int(frames.shape[0])
         if fps and abs(fps - h3.FPS) >= 0.01:
             length = max(1, round(total * h3.FPS / fps))
             indexes = torch.linspace(0, total - 1, length).round().long()[int(start):int(start) + int(count)]
-            return frames[indexes.to(frames.device)]
-        return frames[int(start):int(start) + int(count)]
+            return media_options.as_float_frames(frames[indexes.to(frames.device)])
+        return media_options.as_float_frames(frames[int(start):int(start) + int(count)])
 
     return window
 
@@ -3395,6 +3438,7 @@ def _frame_length(seconds: float, fps: float, round_up: bool = False) -> int:
 
 
 def _empty_image_conditioning(bundle, prompt, width, height, length, first_frame=None, last_frame=None):
+    prompt = timed_prompt.strip_time_tags(prompt)
     latent, frame_count = h3._empty_av_latent(width, height, length)
     images = []
     keyframes = []
@@ -3419,13 +3463,195 @@ def _empty_image_conditioning(bundle, prompt, width, height, length, first_frame
     return conditioning, latent
 
 
-def _reference_conditioning(bundle, prompt, width, height, length, ref_image_size, items: list[_MediaInput], *, text_only: bool = False, refmod_data=None, picture_labels: Mapping[int, int] | None = None):
+# Context windows: encode every window's reference media first (VAE stays
+# loaded), then every window's prompt (the text encoder stays loaded), instead
+# of swapping the VAE and the 32B text encoder in and out once per window.
+_TEXT_BATCH = contextvars.ContextVar("feihou_h3_text_batch", default=None)
+_PENDING_TEXT = "feihou_h3_pending_text"
+# Encoded prompts by content (prompt + every picture / video frame the text
+# encoder sees): a rerun or another pass over the same window skips the encode.
+_TEXT_CACHE: "OrderedDict[str, Any]" = OrderedDict()
+TEXT_CACHE_SIZE = 48
+
+
+class _TextBatch:
+    def __init__(self):
+        self.jobs = []
+        self.image_latents = {}
+
+
+@contextlib.contextmanager
+def deferred_text_encoding():
+    """Inside, reference conditioning leaves the prompt encode for ``resolve_text_batch``."""
+    batch = _TextBatch()
+    token = _TEXT_BATCH.set(batch)
+    try:
+        yield batch
+    finally:
+        _TEXT_BATCH.reset(token)
+
+
+def has_pending_text(conditioning) -> bool:
+    return any(isinstance(entry, (list, tuple)) and len(entry) > 1 and isinstance(entry[1], dict)
+               and _PENDING_TEXT in entry[1] for entry in conditioning or ())
+
+
+def _text_key(clip, prompt, ref_items) -> str:
+    digest = hashlib.blake2b(digest_size=20)
+    digest.update(str(id(getattr(clip, "cond_stage_model", clip))).encode())
+    digest.update(str(prompt).encode("utf-8"))
+    for item in ref_items:
+        digest.update(str(item.get("type")).encode())
+        digest.update(json.dumps(item.get("timestamps") or []).encode())
+        data = item.get("data")
+        if isinstance(data, torch.Tensor):
+            digest.update(str(tuple(data.shape)).encode())
+            digest.update(data.detach().to("cpu", torch.float16).contiguous().numpy().tobytes())
+    return digest.hexdigest()
+
+
+def _encode_text(clip, prompt, ref_items):
+    key = _text_key(clip, prompt, ref_items)
+    cached = _TEXT_CACHE.get(key)
+    if cached is not None:
+        _TEXT_CACHE.move_to_end(key)
+        return [[tensor, dict(extra)] for tensor, extra in cached], True
+    if isinstance(prompt, tuple):
+        # Remake 替换: text-only labels, each segment tokenized on its own.
+        tokens = remake_mode.tokenize(clip, prompt)
+    else:
+        tokens = clip.tokenize(prompt, minimax_ref_items=ref_items)
+    conditioning = clip.encode_from_tokens_scheduled(tokens)
+    _TEXT_CACHE[key] = [[tensor.detach().cpu() if isinstance(tensor, torch.Tensor) else tensor,
+                         {name: value.detach().cpu() if isinstance(value, torch.Tensor) else value
+                          for name, value in extra.items()}] for tensor, extra in conditioning]
+    while len(_TEXT_CACHE) > TEXT_CACHE_SIZE:
+        _TEXT_CACHE.popitem(last=False)
+    return conditioning, False
+
+
+def resolve_text_batch(batch, conditionings):
+    """Encode the batch's prompts in one go and fill them into ``conditionings`` (same order)."""
+    encoded, reused = {}, 0
+    for index, (clip, prompt, ref_items) in enumerate(batch.jobs):
+        encoded[index], hit = _encode_text(clip, prompt, ref_items)
+        reused += int(hit)
+    if batch.jobs:
+        logging.info("Easy H3 上下文窗口：%d 个窗口的提示词集中编码（%d 个与之前相同，直接复用）",
+                     len(batch.jobs), reused)
+
+    def fill(conditioning):
+        out = []
+        for tensor, extra in conditioning:
+            if _PENDING_TEXT not in extra:
+                out.append([tensor, extra])
+                continue
+            extra = dict(extra)
+            job = extra.pop(_PENDING_TEXT)
+            out.extend([text, {**text_extra, **extra}] for text, text_extra in encoded[job])
+        return out
+
+    return [fill(conditioning) for conditioning in conditionings]
+
+
+def _segment_window_conditioning(bundle, prompt, width, height, length, ref_image_size, items, **options):
+    """(conditioning, latent) of one motion-transfer window."""
+    return _reference_conditioning(bundle, prompt, width, height, length, ref_image_size, items, **options)[:2]
+
+
+def _window_text(prompt, start, count):
+    """The prompt for output frames [start, start + count): time-tagged lines of other times are left out."""
+    if not timed_prompt.has_time_tags(prompt):
+        return prompt
+    start_s, end_s = int(start) / h3.FPS, (int(start) + int(count)) / h3.FPS
+    kept, total = timed_prompt.window_lines(prompt, start_s, end_s)
+    logging.info("Easy H3 分镜提示词：%.2f-%.2f 秒这一窗用 %d/%d 行带时间的动作", start_s, end_s, kept, total)
+    return timed_prompt.window_prompt(prompt, start_s, end_s)
+
+
+def _remake_conditioning(bundle, prompt, width, height, length, items: list[_MediaInput], *,
+                         refmod_data=None, picture_labels: Mapping[int, int] | None = None, face_blur=None,
+                         face_detector: str = remake_mode.FACE_DETECTOR, face_people=None):
+    """Remake 替换: reference video 1 is the source to edit, the pictures the new look.
+
+    The conditioning the Viggle Remake swap LoRA was trained on (see remake.py):
+    text-only labels, the source on the output canvas without its audio, the
+    soundtrack (silence without one) held clean as the target audio.
+    ``face_blur`` (None = off, a level 1-5 or "auto") blurs the source face
+    before it is encoded, so the look comes from the pictures (H3 动作迁移预处理).
+    """
+    if refmod_data:
+        raise ValueError("Remake 替换模式不能和 RefMod 一起用。")
+    prompt = timed_prompt.strip_time_tags(prompt)
+    latent, frame_count = h3._empty_av_latent(width, height, length)
+    images = [item for item in items if item.media_type == "image"]
+    videos = [item for item in items if item.media_type == "video"]
+    if not videos:
+        raise ValueError("Remake 替换模式需要参考视频 1（要替换人物的原视频）。")
+    if not images:
+        raise ValueError("Remake 替换模式需要至少一张参考图（目标人物）。")
+    if len(videos) > 1 or any(item.media_type == "audio" for item in items):
+        logging.warning("Easy H3 Remake 替换：只用参考视频 1 和参考图，其它视频和音频卡不送入模型")
+    source = videos[0]
+    frames, soundtrack, source_fps = _video_parts(source.value)
+    frames = media_options.as_float_frames(_resample_video_frames(frames, source_fps)[:frame_count])
+    if frames.shape[0] < frame_count:
+        frames = torch.cat([frames, frames[-1:].repeat(frame_count - frames.shape[0], 1, 1, 1)])
+    frames = remake_mode.cover(frames, width, height)
+    if face_blur:
+        frames = remake_mode.blur_faces(frames, face_blur, face_detector, people_key=face_people)
+    if soundtrack is not None:
+        soundtrack = _window_audio(soundtrack, _frame_offset(source.value), frame_count)
+
+    batch = _TEXT_BATCH.get()
+    source_latent = bundle.video_vae.encode(frames)
+    blocks = [{"kind": "video", "latent_t": source_latent.shape[2], "latent_h": height // 16, "latent_w": width // 16,
+               "ref_audio_t": 0, "latent": source_latent, "audio_latent": None}]
+    tag_by_input = {source.input_index: "<Video 1>"}
+    short_edge = min(width, height)
+    for ordinal, item in enumerate(images, start=1):
+        image = item.value
+        if not isinstance(image, torch.Tensor) or image.ndim != 4:
+            raise ValueError("Image references must be IMAGE tensors")
+        target_w, target_h = remake_mode.picture_size(int(image.shape[1]), int(image.shape[2]), short_edge)
+        key = ("remake", id(bundle.video_vae), image.data_ptr(), tuple(image.shape), target_w, target_h)
+        image_latent = batch.image_latents.get(key) if batch is not None else None
+        if image_latent is None:
+            resized = image[:1, ..., :3]
+            if (int(resized.shape[1]), int(resized.shape[2])) != (target_h, target_w):
+                resized = remake_mode.lanczos(resized, target_w, target_h)
+            image_latent = bundle.video_vae.encode(resized)
+            if batch is not None:
+                batch.image_latents[key] = image_latent
+        blocks.append({"kind": "image", "latent_h": target_h // 16, "latent_w": target_w // 16, "latent": image_latent})
+        tag_by_input[item.input_index] = f"<Picture {(picture_labels or {}).get(item.input_index, ordinal)}>"
+
+    resolved_prompt = _resolve_reference_prompt(prompt, tag_by_input, [], 1, 0)
+    segments = remake_mode.label_segments(frame_count, len(images), resolved_prompt)
+    if soundtrack is None:
+        logging.info("Easy H3 Remake 替换：参考视频 1 的原声没有送入，目标音轨保持静音")
+    latent = remake_mode.held_audio_latent(bundle.audio_vae, soundtrack, latent, frame_count)
+    if batch is not None:
+        batch.jobs.append((bundle.clip, segments, []))
+        return [[None, {"minimax_refs": blocks, _PENDING_TEXT: len(batch.jobs) - 1}]], latent, resolved_prompt
+    conditioning, _hit = _encode_text(bundle.clip, segments, [])
+    conditioning = node_helpers.conditioning_set_values(conditioning, {"minimax_refs": blocks})
+    return conditioning, latent, resolved_prompt
+
+
+def _reference_conditioning(bundle, prompt, width, height, length, ref_image_size, items: list[_MediaInput], *, text_only: bool = False, refmod_data=None, picture_labels: Mapping[int, int] | None = None, remake: bool = False, face_blur=None, face_detector: str = remake_mode.FACE_DETECTOR, face_people=None):
     """Build reference conditioning; ``picture_labels`` keeps a picture's own number.
 
     A motion-transfer shot may only use some of the connected pictures, but the
     prompt keeps referring to them by their position among the connected ones:
-    the map is ``{media input index: <Picture N>}``.
+    the map is ``{media input index: <Picture N>}``.  ``remake`` builds the
+    Remake 替换 conditioning instead (``_remake_conditioning``).
     """
+    if remake:
+        return _remake_conditioning(bundle, prompt, width, height, length, items,
+                                    refmod_data=refmod_data, picture_labels=picture_labels, face_blur=face_blur,
+                                    face_detector=face_detector, face_people=face_people)
+    prompt = timed_prompt.strip_time_tags(prompt)
     latent, frame_count = h3._empty_av_latent(width, height, length)
     ref_items = list(refmod_data[0]) if refmod_data else []
     ref_blocks = list(refmod_data[1]) if refmod_data else []
@@ -3462,7 +3688,14 @@ def _reference_conditioning(bundle, prompt, width, height, length, ref_image_siz
         resized = h3._resize(image[:1], target_w, target_h, "disabled")
         ref_items.append({"type": "image", "data": resized})
         if not text_only:
-            ref_blocks.append({"kind": "image", "latent_h": target_h // 16, "latent_w": target_w // 16, "latent": bundle.video_vae.encode(resized)})
+            batch = _TEXT_BATCH.get()
+            image_key = (id(bundle.video_vae), image.data_ptr(), tuple(image.shape), target_w, target_h)
+            image_latent = batch.image_latents.get(image_key) if batch is not None else None
+            if image_latent is None:
+                image_latent = bundle.video_vae.encode(resized)
+                if batch is not None:
+                    batch.image_latents[image_key] = image_latent
+            ref_blocks.append({"kind": "image", "latent_h": target_h // 16, "latent_w": target_w // 16, "latent": image_latent})
         tag_by_input[item.input_index] = f"<Picture {(picture_labels or {}).get(item.input_index, picture_ordinal)}>"
 
     for video_ordinal, item in enumerate(videos, start=1 + mod_counts["video"]):
@@ -3473,7 +3706,7 @@ def _reference_conditioning(bundle, prompt, width, height, length, ref_image_siz
         if video_w * video_h < canvas_w * canvas_h:
             canvas_w = max(h3.CANVAS_MULTIPLE, round(video_w / h3.CANVAS_MULTIPLE) * h3.CANVAS_MULTIPLE)
             canvas_h = max(h3.CANVAS_MULTIPLE, round(video_h / h3.CANVAS_MULTIPLE) * h3.CANVAS_MULTIPLE)
-        frames = _resize_video_frames(frames, canvas_w, canvas_h)
+        # Only the first ``frame_count`` frames are encoded: cut before resizing.
         if frames.shape[0] > frame_count:
             frames = frames[:frame_count]
         count = frames.shape[0]
@@ -3481,7 +3714,12 @@ def _reference_conditioning(bundle, prompt, width, height, length, ref_image_siz
             raise ValueError("Reference videos need at least 5 frames")
         while count % 17 != 5:
             count -= 1
-        frames = frames[:count]
+        frames = _resize_video_frames(frames[:count], canvas_w, canvas_h)
+        if soundtrack is not None:
+            # The soundtrack covers the same frames, not the whole file: a 20 s
+            # video in a 6 s generation sends 6 s of audio.  A shot-block window
+            # keeps its audio indexed from the timeline start (frame_offset).
+            soundtrack = _window_audio(soundtrack, _frame_offset(item.value), count)
         video_latent = None if text_only else bundle.video_vae.encode(frames)
         audio_latent = None
         audio_t = 0
@@ -3536,8 +3774,11 @@ def _reference_conditioning(bundle, prompt, width, height, length, ref_image_siz
     if refmod_data:
         refmod_compat.validate_reference_tags(resolved_prompt, ref_items)
 
-    tokens = bundle.clip.tokenize(resolved_prompt, minimax_ref_items=ref_items)
-    conditioning = bundle.clip.encode_from_tokens_scheduled(tokens)
+    batch = _TEXT_BATCH.get()
+    if batch is not None:
+        batch.jobs.append((bundle.clip, resolved_prompt, ref_items))
+        return [[None, {"minimax_refs": ref_blocks, _PENDING_TEXT: len(batch.jobs) - 1}]], latent, resolved_prompt
+    conditioning, _hit = _encode_text(bundle.clip, resolved_prompt, ref_items)
     conditioning = node_helpers.conditioning_set_values(conditioning, {"minimax_refs": ref_blocks})
     return conditioning, latent, resolved_prompt
 
@@ -3754,10 +3995,12 @@ class FeiHouEasyH3:
 
     @staticmethod
     def _collect_media(kwargs: dict, media_count=MAX_MEDIA, window: tuple[int, int] | None = None,
-                       hold: int = 0) -> list[_MediaInput]:
+                       hold: int = 0, head: int | None = None) -> list[_MediaInput]:
         """Load the media_* fields.  ``window`` = (start_frame, frames) of a motion
         shot block: gallery videos then decode only that part of the file.
-        ``hold`` = frames of held first frame in front of the timeline (shot md @hold)."""
+        ``hold`` = frames of held first frame in front of the timeline (shot md @hold).
+        ``head`` = frames the generation encodes: gallery videos decode only that
+        many frames (at H3 fps) from the start of their trim / frame window."""
         items = []
         image_area = None
         for index in range(1, media_count + 1):
@@ -3772,6 +4015,11 @@ class FeiHouEasyH3:
                 value = media_options.load_video_window(
                     _embedded_media_path(value), options, _audio_trim_range(trim) if trim.strip() else None,
                     window[0], window[1], image_area, float(h3.FPS), hold)
+                trim = ""
+            elif isinstance(value, str) and resolved_type == "video" and head:
+                value = media_options.load_video_head(
+                    _embedded_media_path(value), options, _audio_trim_range(trim) if trim.strip() else None,
+                    head, image_area, float(h3.FPS))
                 trim = ""
             elif isinstance(value, str) and resolved_type == "video" and options is not None:
                 # 媒体设置: frame rate, size and the frame window are applied while
@@ -3894,6 +4142,12 @@ class FeiHouEasyH3:
         if refmods and mode != MODE_REFERENCE:
             raise ValueError("RefMod requires reference mode / 接入 RefMod 后请将模式切换为参考生成视频。")
         keyframe_role = KEYFRAME_LAST if str(keyframe_role) == KEYFRAME_LAST else KEYFRAME_FIRST
+        md_aspect = ((production_shot.get("motion") or {}).get("aspect") if isinstance(production_shot, dict)
+                     and isinstance(production_shot.get("motion"), dict) else "")
+        if md_aspect and md_aspect in ASPECT_RATIOS and md_aspect != str(aspect_ratio):
+            # 分镜 md @aspect: the film's framing, so a forgotten Setup setting cannot change it.
+            logging.info("Easy H3 canvas: 分镜 md 的 @aspect %s 覆盖 Setup 的画幅比例 %s", md_aspect, aspect_ratio)
+            aspect_ratio = md_aspect
         requested_canvas = (str(resolution), str(aspect_ratio), int(width), int(height))
         width, height = _canvas_dimensions(resolution, aspect_ratio, width, height)
         if production_shot is not None:
@@ -3903,11 +4157,25 @@ class FeiHouEasyH3:
         media_limit = (MAX_MEDIA if (production_shot is not None and keep_production_media)
                        else len(production_shot["media"]) if production_shot is not None else MAX_MEDIA)
         motion_shot = keep_production_media and isinstance(production_shot, dict) and isinstance(production_shot.get("motion"), dict)
+        # 动作迁移分段 encodes each window itself; a Sample Enhancer graph (no
+        # segment node, flagged by 分镜提示词) needs Setup to encode the block.
+        motion_deferred = motion_shot and production_shot["motion"].get("segment", True) is not False
         window = None
         hold = int(production_shot["motion"].get("hold_frames") or 0) if motion_shot else 0
         if motion_shot and int(production_shot["motion"].get("frames") or 0) > 0:
             window = (int(production_shot["motion"].get("start_frame") or 0), int(production_shot["motion"]["frames"]))
-        items = cls._collect_media(kwargs, media_limit, window, hold)
+            # @transition crossfade: the block is rendered that many frames early (not with @continue).
+            lead = 0 if production_shot["motion"].get("continue") or not motion_deferred else min(
+                int(production_shot["motion"].get("crossfade") or 0), window[0])
+            if lead:
+                window = (window[0] - lead, window[1] + lead)
+        head = None
+        if not motion_shot and _duration_alignment(audio_duration_auto) == "off":
+            # Setup encodes at most as many reference frames as it generates
+            # (see _reference_conditioning): decode no more than that.  Duration
+            # alignment needs the whole video to measure it.
+            head = h3.align_frame_count(max(5, _frame_length(min(MAX_SECONDS, max(MIN_SECONDS, float(seconds))), fps)))
+        items = cls._collect_media(kwargs, media_limit, window, hold, head)
         # Decode/crop each video once; duration and conditioning share these frames.
         items = [_MediaInput(item.input_index, item.media_type,
                              _trim_reference_video(item.value, item.audio_trim), "")
@@ -4065,7 +4333,7 @@ class FeiHouEasyH3:
             if counts["image"] == 0 and counts["video"] == 0 and not any(mod.kind in {"image", "video"} for mod, _ in refmods):
                 raise ValueError("Reference mode needs an image or video in addition to audio")
             model = h3_bundle.model_for("ref2va")
-            if motion_shot:
+            if motion_deferred:
                 # Motion Segment encodes each segment's own window through the
                 # segment builder; encoding the whole reference video here would
                 # only be thrown away (minutes for a long film).  It reads the
@@ -4081,9 +4349,10 @@ class FeiHouEasyH3:
             )
             source_frames, source_audio = _segment_source(source_items)
             segment_builder = H3SegmentBuilder(
-                build=lambda start, count, w, h, trigger_prefix="", video_sizes=None, end=None, soundtrack=True, _p=prompt, _r=ref_image_size, _i=tuple(items), _t=reference_text_only, _m=refmod_data, _g=picture_labels:
-                    _reference_conditioning(h3_bundle, f"{trigger_prefix}\n{_p}" if trigger_prefix else _p, w, h, count, _r,
-                                            _window_reference_items(list(_i), start, count, video_sizes, w, h, _r, end, soundtrack), text_only=_t, refmod_data=_m, picture_labels=_g)[:2],
+                build=lambda start, count, w, h, trigger_prefix="", video_sizes=None, end=None, soundtrack=True, remake=False, face_blur=None, face_detector=remake_mode.FACE_DETECTOR, face_people=None, _p=prompt, _r=ref_image_size, _i=tuple(items), _t=reference_text_only, _m=refmod_data, _g=picture_labels:
+                    _segment_window_conditioning(h3_bundle, f"{trigger_prefix}\n{_window_text(_p, start, count)}" if trigger_prefix else _window_text(_p, start, count), w, h, count, _r,
+                                                 _window_reference_items(list(_i), start, count, video_sizes, w, h, _r, end, soundtrack), text_only=_t, refmod_data=_m, picture_labels=_g, remake=remake,
+                                                 face_blur=face_blur, face_detector=face_detector, face_people=face_people),
                 source_frames=source_frames,
                 source_audio=source_audio,
                 source_window=_segment_source_window(source_items),
@@ -4162,7 +4431,7 @@ class FeiHouEasyH3:
             highres_rebuilder=highres_rebuilder,
             reference_map=reference_map,
             segment_builder=segment_builder,
-            motion_placeholder=bool(motion_shot),
+            motion_placeholder=bool(motion_deferred),
         )
         if h3_bundle.force_offload_enabled:
             _release_auxiliary_models_for_sampling(h3_bundle, phase="first-pass sampling")

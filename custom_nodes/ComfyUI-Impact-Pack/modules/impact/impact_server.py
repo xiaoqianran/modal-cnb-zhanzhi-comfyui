@@ -9,6 +9,7 @@ from io import BytesIO
 import comfy
 import folder_paths
 import impact
+import impact.bridge_nodes as bridge_nodes
 import impact.core as core
 import impact.impact_pack as impact_pack
 import impact.utils as utils
@@ -19,7 +20,7 @@ from aiohttp import web
 from comfy_execution.graph_utils import is_link
 from impact.utils import to_tensor
 from PIL import Image
-from segment_anything import SamPredictor, sam_model_registry
+from segment_anything import SamPredictor
 from server import PromptServer
 
 sam_predictor = None
@@ -41,7 +42,7 @@ def async_prepare_sam(model_name, filename):
         else:
             model_kind = 'vit_b'
 
-        sam_model = sam_model_registry[model_kind](checkpoint=model_name)
+        sam_model = core.load_sam(model_kind, model_name)
         sam_predictor = SamPredictor(sam_model)
 
         image = nodes.LoadImage().load_image(filename)[0]
@@ -65,7 +66,6 @@ async def sam_prepare(request):
 
     with sam_lock:
         if last_prepare_data is not None and last_prepare_data == data:
-            # already loaded: skip -- prevent redundant loading
             return web.Response(status=200)
 
         model_name = 'sam_vit_b_01ec64.pth'
@@ -290,7 +290,11 @@ async def set_previewbridge_image(request):
                 else:
                     output_dir = folder_paths.get_temp_directory()
 
-            file = os.path.join(output_dir, subfolder, filename)
+            output_dir = os.path.abspath(output_dir)
+            file = os.path.abspath(os.path.join(output_dir, subfolder, filename))
+            if os.path.commonpath((output_dir, file)) != output_dir:
+                return web.Response(status=400)
+
             item = {
                 'filename': filename,
                 'type': path_type,
@@ -315,6 +319,20 @@ async def get_previewbridge_image(request):
             return web.json_response(path_item)
 
     return web.Response(status=400)
+
+
+@PromptServer.instance.routes.get("/impact/view/pb_alpha_preview")
+async def view_previewbridge_alpha_preview(request):
+    query = request.rel_url.query
+    try:
+        picture = bridge_nodes.PreviewBridge.alpha_preview(query["node_id"], query["alpha_as_mask"] == "true", int(query.get("index", 0)))
+    except (KeyError, ValueError):
+        return web.Response(status=400)
+    if picture is None:
+        return web.Response(status=404)
+    data = BytesIO()
+    Image.fromarray(np.clip(255. * picture[0].cpu().numpy(), 0, 255).astype(np.uint8)).save(data, "PNG", compress_level=1)
+    return web.Response(body=data.getvalue(), content_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 @PromptServer.instance.routes.get("/impact/view/pb_id_image")
@@ -345,10 +363,8 @@ def onprompt_for_switch(json_data):
 
         cls = v['class_type']
         if cls == 'ImpactInversedSwitch':
-            # if 'sel_mode' is 'select_on_prompt'
             if 'sel_mode' in v['inputs'] and v['inputs']['sel_mode'] and 'select' in v['inputs']:
                 select_input = v['inputs']['select']
-                # if 'select' is converted input
                 if isinstance(select_input, list) and len(select_input) == 2:
                     input_node = json_data['prompt'][select_input[0]]
                     if input_node['class_type'] == 'ImpactInt' and 'inputs' in input_node and 'value' in input_node['inputs']:
@@ -359,10 +375,8 @@ def onprompt_for_switch(json_data):
                     inversed_switch_info[k] = select_input
 
         elif cls in ['ImpactSwitch', 'LatentSwitch', 'SEGSSwitch', 'ImpactMakeImageList']:
-            # if 'sel_mode' is 'select_on_prompt'
             if 'sel_mode' in v['inputs'] and v['inputs']['sel_mode'] and 'select' in v['inputs']:
                 select_input = v['inputs']['select']
-                # if 'select' is converted input
                 if isinstance(select_input, list) and len(select_input) == 2:
                     input_node = json_data['prompt'][select_input[0]]
                     if input_node['class_type'] == 'ImpactInt' and 'inputs' in input_node and 'value' in input_node['inputs']:
@@ -376,7 +390,6 @@ def onprompt_for_switch(json_data):
                     onprompt_switch_info[k] = select_input
 
                 if k in onprompt_switch_info and f'input{onprompt_switch_info[k]}' not in v['inputs']:
-                    # disconnect output
                     disabled_switch.add(k)
 
         elif cls == 'ImpactConditionalBranchSelMode':
@@ -424,7 +437,6 @@ def onprompt_for_switch(json_data):
         for kk in disable_targets:
             del v['inputs'][kk]
 
-    # inversed_switch - select out of range
     for target in unused_inversed_switches:
         json_data['prompt'][target]['inputs'].pop('input', None)
 
@@ -440,7 +452,6 @@ def onprompt_for_pickers(json_data):
         if cls == 'ImpactSEGSPicker':
             detected_pickers.add(k)
 
-    # garbage collection
     keys_to_remove = [key for key in segs_picker_map if key not in detected_pickers]
     for key in keys_to_remove:
         del segs_picker_map[key]
@@ -451,12 +462,10 @@ def gc_preview_bridge_cache(json_data):
 
     for key in list(core.preview_bridge_cache.keys()):
         if key not in prompt_keys:
-            # print(f"key deleted [PB]: {key}")
             del core.preview_bridge_cache[key]
 
     for key in list(core.preview_bridge_last_mask_cache.keys()):
         if key not in prompt_keys:
-            # print(f"key deleted [PB_last_mask]: {key}")
             del core.preview_bridge_last_mask_cache[key]
 
 
@@ -512,7 +521,6 @@ def find_input_value(input_node, prompt, input_type=int, input_keys=('value',)):
 
 
 def _constant_text(value, prompt):
-    """Read literals and direct core string constants without executing upstream nodes."""
     if isinstance(value, str):
         return value
     if not is_link(value) or type(value[1]) is not int or value[1] != 0:
@@ -532,7 +540,6 @@ def onprompt_populate_wildcards(json_data):
         if 'class_type' in v and (v['class_type'] == 'ImpactWildcardEncode' or v['class_type'] == 'ImpactWildcardProcessor'):
             inputs = v['inputs']
 
-            # legacy adapter
             if isinstance(inputs['mode'], bool):
                 if inputs['mode']:
                     new_mode = 'populate'
@@ -571,7 +578,6 @@ def onprompt_populate_wildcards(json_data):
                 PromptServer.instance.send_sync("impact-node-feedback", {"node_id": k, "widget_name": "populated_text", "type": "STRING", "value": inputs['populated_text']})
                 updated_widget_values[k] = inputs['populated_text']
 
-            # Static text can share cache entries; preserve seeds for syntax and unknown outputs.
             populated_text = _constant_text(inputs['populated_text'], prompt)
             if isinstance(inputs['seed'], int) and populated_text is not None:
                 if impact.wildcards.is_static_text(populated_text):
@@ -632,8 +638,12 @@ def onprompt_for_remote(json_data):
 
 
 def onprompt(json_data):
+    # ComfyUI calls the handlers with every POST /prompt, and refuses one without a prompt afterwards
+    if 'prompt' not in json_data:
+        return json_data
+
     try:
-        onprompt_for_remote(json_data)  # NOTE: top priority
+        onprompt_for_remote(json_data)
         onprompt_for_switch(json_data)
         onprompt_for_pickers(json_data)
         onprompt_populate_wildcards(json_data)

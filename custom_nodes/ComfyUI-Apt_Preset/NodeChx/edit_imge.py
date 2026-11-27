@@ -578,8 +578,8 @@ class model_patch_controlnet:
 
         }
 
-    RETURN_TYPES = ("RUN_CONTEXT","MODEL",)
-    RETURN_NAMES = ("context","model", )
+    RETURN_TYPES = ("MODEL",)
+    RETURN_NAMES = ("model", )
     CATEGORY = "Apt_Preset/chx_tool"
     FUNCTION = "load_controlnet"
 
@@ -664,7 +664,7 @@ class model_patch_controlnet:
 
 
         context = new_context(context, model=model, )
-        return (context, model,)
+        return (model,)
 
 
 

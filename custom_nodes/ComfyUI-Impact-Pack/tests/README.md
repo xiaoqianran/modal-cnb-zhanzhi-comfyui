@@ -15,6 +15,49 @@ node --experimental-vm-modules --test tests/*.test.mjs
 
 ## Standalone regression tests
 
+Preview Bridge registration, cache ownership and latent-mask checks use the real
+ComfyUI environment, separately from the wildcard stubs:
+
+```bash
+PYTHONPATH=/path/to/ComfyUI:$PWD/modules python -m pytest tests/test_preview_bridge_result.py tests/test_preview_bridge_alpha.py -q
+```
+
+`tests/preview_bridge.test.mjs` loads the shipped extension with controlled API
+and native-widget bindings. It checks submission ordering, late results, native
+filenames, registration failures, reconnection, restoration races and the retained
+ImageReceiver behavior.
+Backend cases distinguish absent, cleared, partial and full latent masks across
+reuse, restoration and incoming `noise_mask` paths, with blocking enabled and
+disabled. Raw clipspace API references also cover changed input sizes, every
+restoration policy, saved clears and missing files. File registration checks
+input-directory containment, configured symlinks, traversal, working-directory
+shadows and correct preview metadata for input-root and nested files. HTTP cases
+run the real registration handlers with aiohttp's test client: input/output/temp
+paths reject escapes before reading and keep configured symlinks usable by both
+Bridges. Only unused PromptServer route/onprompt registration is substituted.
+`tests/test_preview_bridge_alpha.py` drives PreviewBridge through every three-step
+sequence of same, recomputed, changed and resized inputs and painted and cleared
+masks, for RGB and RGBA inputs with `alpha_as_mask` disabled and enabled, and lists
+the outcome where the option meets `restore_mask` and the mask editor. While the
+option is off the preview must show the transparency over a checkerboard and the
+image output must be the input, with the paint layer the editor saved laid over it. The
+picture the node shows as soon as the option is switched must be the one the next run
+writes, and there must be none where that run leaves the node's file as it is. Each case
+runs with the reference an API client keeps sending and with the one the browser
+sends after the node displays a file.
+`tests/test_e2e_preview_bridge.py` checks actual editor saves and downstream
+pixels, three unedited queues and empty-mask blocking. Its legacy SAM cases require `IMPACT_E2E_SAM_IMAGE`, SAM ViT-B and
+`vae-ft-mse-840000-ema-pruned.safetensors`; other Bridge cases need no weights.
+Only those SAM cases compute on the GPU. The other Bridge cases, the widget catalog and
+the Bridge unit tests run on the CPU; `docs/E2E_TEST_STRATEGY.md` shows how to run
+the Chrome cases side by side on servers started with `--cpu`.
+Server-restart cases additionally require `IMPACT_E2E_RESTART_COMMAND`: a command
+that restarts only the isolated test server and returns after it is ready. The
+browser tab stays open; the tests wait for the real `reconnected` event and check
+three further queues. Without the command these four cases are skipped. Never
+point this command at a shared interactive server.
+See `docs/E2E_TEST_STRATEGY.md` for the isolated-server setup.
+
 From the `tests/` directory, run `python3 -m pytest`.
 Install dependencies with `python3 -m pip install -r tests/requirements.txt`
 from the repository root. This runs configuration, populate, and strict
@@ -97,6 +140,97 @@ for four original PNGs and native JSON export/reload in both widget restoration
 modes. Also run the catalog suite with its trusted fixtures and Full Cache setup
 from [E2E setup and artifacts](../docs/E2E_TEST_STRATEGY.md); these browser checks
 validate widget names/order/values, not inference.
+
+## SEGS lists through Decompose and Assemble
+
+```bash
+IMPACT_COMFY_ROOT=/path/to/ComfyUI python -m pytest tests/test_assemble_segs_list.py -v
+```
+
+The suite runs the nodes through ComfyUI's own list handling. A list of SEGS given to
+Decompose (SEGS list) must come back from Assemble (SEGS list) as the same list, including SEGS
+without elements, SEGS of different sizes and the same SEGS given twice. Elements that were
+edited, read, copied or filtered in between return to their own SEGS, also when the Decompose
+node has run again in the meantime, as it does after a cache dropped its result. Elements of
+none of the given headers go into one SEGS with a warning. Decompose (SEGS) and Assemble (SEGS)
+must be as they were. Dilate Mask (SEG_ELT) must run on its `seg_elt` input and change the mask
+only.
+
+## Image list batching
+
+Run the real tensor and API compatibility checks separately from the wildcard stubs:
+
+```bash
+IMPACT_COMFY_ROOT=/path/to/ComfyUI python -m pytest tests/test_image_list_batch.py -v
+```
+
+The suite bounds concatenation allocations for matching image sizes, including
+3D frames, 4D batches, mixed ranks and unequal sub-batch lengths. It checks all four
+3D/4D input pairings on CPU and available CUDA, including batch counts, pixels,
+frame order and input immutability. All four pairings also cover mismatched image
+sizes, preserving the first image's size, center cropping and Lanczos pixels from
+Main. Empty lists must block downstream execution through ComfyUI's output
+handling and recover when images arrive. Other cases cover channels, dtype
+promotion, mixed devices and existing API inputs.
+Against an isolated server, `python -m pytest tests/test_e2e_image_list_batch.py -v`
+checks displayed pixels and native Export/reload in both restoration modes, then
+edits an input and checks fresh output. Empty-list scenarios also check that an
+independent output still executes and that connecting an image restores the blocked
+preview. Server setup follows the E2E guide below.
+
+## Calls into ComfyUI's own nodes
+
+```bash
+IMPACT_COMFY_ROOT=/path/to/ComfyUI python -m pytest tests/test_core_node_calls.py -v
+```
+
+The suite calls the node classes of the ComfyUI under test the way the pack does: every
+scheduler the pack adds (`AYS`, `GITS`, `LTXV`, `OSS`), the scheduler function of
+`GITSSchedulerFuncProvider`, and the masked latent composite, also where the refiner and
+the recovery step of an SDE sampler use it.
+A core node converted to the V3 schema runs in `execute`, and the method it had before
+may be gone. Run it after updating ComfyUI.
+
+## Sampler clones
+
+```bash
+IMPACT_COMFY_ROOT=/path/to/ComfyUI python -m pytest tests/test_sampler_clone.py -v
+```
+
+A `KSAMPLER_ADVANCED` cloned with other conditionings, as the Inspire Pack's
+`RemoveControlNetFromRegionalPrompts` clones the sampler of each regional prompt, keeps
+its sampler options, sigma factor and scheduler func, and samples with them.
+
+## Control Bridge in subgraphs and loops
+
+```bash
+IMPACT_COMFY_ROOT=/path/to/ComfyUI python -m pytest tests/test_control_bridge.py -v
+```
+
+`Control Bridge` with Mute or Bypass finds the nodes behind it in the workflow that Chrome
+sent with the prompt, `tests/workflows/control-bridge/`: in the same subgraph, behind the
+subgraph node when the bridge is the last node of one or two subgraphs, behind the right
+one of two uses of a subgraph, behind a reroute, and for the copy of the bridge that a
+loop makes. A bridge that nothing follows passes its value.
+With a running test server, `IMPACT_E2E_BASE_URL=http://127.0.0.1:18188 python3 -m pytest tests/test_e2e_control_bridge.py`
+loads two of these workflows in Chrome and clicks Run: the page bypasses the node behind
+the bridge and queues the workflow again without it. It also builds a bridge with Stop
+between two nodes: while the bridge is not active, the node before it does not run.
+
+## Values given to a node
+
+```bash
+IMPACT_COMFY_ROOT=/path/to/ComfyUI python -m pytest tests/test_node_inputs.py -v
+```
+
+A node leaves the values it was given as they were: `TwoSamplersForMask` samples with a
+noise mask of its own on a copy of the latent, and `StringListToString` does not rewrite
+its separator. ComfyUI hands a value, from its cache, to every other node that reads the
+same output, in later prompts too. `FaceDetailer` takes the default prompt it sets on a
+detector off again when the detection fails.
+
+`python -m pytest tests/test_concat_conditionings.py -v`, with the same variable, runs
+`ConcatConditionings` with one conditioning and with more.
 
 ## Chrome UI E2E
 
@@ -190,6 +324,15 @@ checks Switch/Combine import, browser reload, routing, and editing through Chrom
 including non-default selection, legacy names, image/mask lists and batches, and
 SEGS concatenation. Mask batch checks compare every output pixel with expected
 patterns, including resizing, center cropping, batch order, and one-pixel dimensions.
+`python3 -m pytest tests/test_e2e_stop_iteration.py` checks in Chrome that
+Conditional Stop Iteration ends Run (Instant) and Run (On Change) after the prompt
+that reports a true condition and leaves them repeating for a false one, and
+that auto queue in another tab keeps running.
+`tests/stop_iteration.test.mjs` checks the queue mode and the legacy menu's Auto
+Queue state the listener changes.
+`tests/receiver_link_id.test.mjs` checks that Image Receiver, Latent Receiver and
+Value Receiver go by their own `link_id` without a link and by the node behind the
+link with one.
 `python3 tests/e2e_conditionings.py` compares conditioning results with core
 ComfyUI and checks regional-prompt combination, using the Detailer checkpoint.
 `python3 tests/e2e_tutorials.py` imports the original Switch tutorial PNGs,
@@ -264,108 +407,24 @@ The script never changes configuration or starts/stops server processes.
 - Mixed multi-language content
 - UTF-8 in dynamic prompts, quantifiers, multi-select
 
-### test_error_handling.sh (10 tests)
-**Purpose**: Graceful error handling verification
-**Port**: 8197
-**Coverage**:
-- Non-existent wildcards
-- Circular reference detection (max 100 iterations)
-- Malformed syntax
-- Deep nesting without crashes
-- Multiple circular references
-
-### test_edge_cases.sh (20 tests)
-**Purpose**: Edge case and boundary condition validation
-**Port**: 8196
-**Coverage**:
-- Empty lines and whitespace filtering
-- Very long lines (>1000 characters)
-- Special characters preservation
-- Case-insensitive matching
-- Comment line filtering
-- Pattern matching (__*/name__)
-- Quantifiers (N#__wildcard__)
-- Complex syntax combinations
-
-### test_deep_nesting.sh (17 tests)
-**Purpose**: Transitive wildcard expansion and depth-agnostic pattern matching
-**Port**: 8194
-**Coverage**:
-- 7-level transitive expansion (directory depth + file references)
-- All depth levels (1-7) individually
-- Mixed depth combinations
-- Nesting with quantifiers and multi-select
-- Nesting with weighted selection
-- Depth-agnostic pattern matching (`__*/name__`)
-- Complex multi-wildcard prompts
-
-### test_ondemand_loading.sh (8 tests)
-**Purpose**: Progressive on-demand wildcard loading
-**Port**: 8193
-**Coverage**:
-- Small cache (1MB) - on-demand enabled
-- Moderate cache (10MB) - progressive loading
-- Large cache (100MB) - eager loading
-- Aggressive lazy loading (0.5MB)
-- Balanced mode (50MB default)
-- On-demand with deep nesting
-- On-demand with multiple wildcards
-- Cache boundary testing
-
-### test_config_quotes.sh (5 tests)
-**Purpose**: Configuration path handling validation
-**Port**: 8192
-**Coverage**:
-- Unquoted paths
-- Double-quoted paths
-- Single-quoted paths
-- Paths with spaces
-- Mixed quote scenarios
-
-### test_dynamic_prompts_full.sh (11 tests)
-**Purpose**: Comprehensive dynamic prompt feature validation with statistical analysis
-**Port**: 8188
-**Coverage**:
-- **Multiselect** (4 tests): 2-item, 3-item, single-item, max-item with separator validation
-- **Weighted Selection** (5 tests): 10:1 ratio, equal weights, extreme bias, multi-level weights, default mixing
-- **Basic Selection** (2 tests): Simple random, nested selection
-- Statistical distribution verification (100+ iterations per test)
-- Duplicate detection and item count validation
-- Separator correctness validation
-
 ## Quick Start
 
 ```bash
 # Run against the isolated server described in docs/E2E_TEST_STRATEGY.md
 bash test_encoding.sh http://127.0.0.1:18188
-
-# Older scripts below require a disposable test copy
-bash test_error_handling.sh
-bash test_edge_cases.sh
-bash test_deep_nesting.sh
-bash test_ondemand_loading.sh
-bash test_config_quotes.sh
-bash test_dynamic_prompts_full.sh
 ```
 
 ## Test Infrastructure
 
 - **Encoding suite**: Uses an already-running isolated server; no configuration or process cleanup
-- **Other legacy API suites**: Manage configuration and server lifecycle themselves; use a disposable test copy
-- **Logging**: Detailed logs in `/tmp/*_test.log`
 
 ## Test Samples
 
 Located in `wildcards/samples/`:
 - `아름다운색.txt` - Korean UTF-8 test with 12 symbolic colors
 - `test_encoding_*.txt` - UTF-8 encoding test files
-- `test_edge_*.txt` - Edge case test files
-- `test_error_*.txt` - Error handling test files
-- `test_nesting_*.txt` - Nesting test files (7 levels)
-- `patterns/` - Subdirectory for pattern matching tests
 
 ## Documentation
 
 - [Wildcard System PRD](../docs/wildcards/WILDCARD_SYSTEM_PRD.md)
 - [System Design](../docs/wildcards/WILDCARD_SYSTEM_DESIGN.md)
-- [Testing Guide](../docs/wildcards/WILDCARD_TESTING_GUIDE.md)

@@ -1144,110 +1144,10 @@ class text_modifier:
 
 
 
-
-
-class text_saveText:
-    @classmethod
-    def INPUT_TYPES(cls):
-        # 移除docx选项，仅保留其他格式
-        file_types = ["text", "md", "json", "js", "py", "toml"]
-        
-        return {
-            "required": {
-                "content": ("STRING", {
-                    "default": "",
-                    "multiline": True,
-                    "placeholder": "输入要保存的内容"
-                }),
-
-                "file_path": ("STRING", {
-                    "default": "",
-                    "placeholder": "输入文件保存路径（包含文件名）"
-                }),
-                 "file_type": (file_types,),
-            },
-            "optional": {
-                "custom_file_name": ("STRING", {
-                    "default": "",
-                    "placeholder": "自定义文件名（不含扩展名，留空则自动生成）"
-                }),
-            }
-        }
-    
-    RETURN_TYPES = ("STRING",)
-    RETURN_NAMES = ("status",)
-    FUNCTION = "write_content"
-    CATEGORY = "Apt_Preset/prompt"
-
-    def write_content(self, content: str, file_path: str, file_type: str, custom_file_name: str = "") -> Tuple[str]:
-        file_path = file_path.strip('\'"')
-        
-        if not file_path:
-            raise ValueError("文件路径不能为空")
-        
-        # 移除docx映射，仅保留其他格式的扩展名映射
-        ext_mapping = {
-            "text": ".txt",
-            "md": ".md",
-            "json": ".json",
-            "js": ".js",
-            "py": ".py",
-            "toml": ".toml"
-        }
-        target_ext = ext_mapping.get(file_type, "")
-        if not target_ext:
-            raise ValueError("不支持的文件类型")
-        
-        try:
-            parent_dir = os.path.dirname(file_path)
-            original_file_name = os.path.basename(file_path)
-            
-            if custom_file_name.strip():
-                full_path = os.path.join(parent_dir, f"{custom_file_name.strip()}{target_ext}")
-            elif not os.path.exists(file_path):
-                timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-                default_file_name = f"output_{timestamp}"
-                full_path = os.path.join(parent_dir, f"{default_file_name}{target_ext}")
-            else:
-                full_path = file_path if file_path.lower().endswith(target_ext) else f"{file_path}{target_ext}"
-            
-            if parent_dir and not os.path.exists(parent_dir):
-                os.makedirs(parent_dir, exist_ok=True)
-            
-            if file_type == "json":
-                try:
-                    json_data = json.loads(content)
-                    with open(full_path, 'w', encoding='utf-8') as f:
-                        json.dump(json_data, f, ensure_ascii=False, indent=2)
-                except (json.JSONDecodeError, TypeError):
-                    with open(full_path, 'w', encoding='utf-8') as f:
-                        f.write(content)
-            
-            elif file_type == "toml":
-                try:
-                    toml_data = toml.loads(content)
-                    with open(full_path, 'w', encoding='utf-8') as f:
-                        toml.dump(toml_data, f)
-                except toml.TomlDecodeError:
-                    with open(full_path, 'w', encoding='utf-8') as f:
-                        f.write(content)
-            
-            # 移除所有docx相关的分支逻辑
-            else:
-                with open(full_path, 'w', encoding='utf-8') as f:
-                    f.write(content)
-            
-            return (f"成功：文件已保存至 {full_path}",)
-        
-        except Exception as e:
-            raise ValueError(f"写入失败：{str(e)}")
-
-
-
 class text_loadText:
     @classmethod
     def INPUT_TYPES(cls):
-        file_types = ["text", "md", "json", "js", "py", "toml"]
+        file_types = ["txt", "md", "json", "js", "py", "toml"]
         
         return {
             "required": {
@@ -1285,7 +1185,7 @@ class text_loadText:
             raise ValueError("路径不能为空")
         
         ext_mapping = {
-            "text": ".txt",
+            "txt": ".txt",
             "md": ".md",
             "json": ".json",
             "js": ".js",
@@ -1743,14 +1643,14 @@ class text_clip_Generate:
             ).movedim(1, -1)
         return batch
 
-    def generate(self, clip, prompt, images=None, system_prompt="You are a helpful assistant.", **kwargs):
+    def generate(self, clip, prompt, images=None, system_prompt="You are a helpful assistant.", max_length=4096, **kwargs):
         images = dict(images or {})
         images.update({name.removeprefix("images."): value for name, value in kwargs.items() if name.startswith("images.image")})
         image = self._image_batch(*(images[name] for name in sorted(images, key=lambda name: int(name.removeprefix("image")))))
         output = TextGenerate.execute(
             clip,
             prompt,
-            4096,
+            max_length,
             {"sampling_mode": "off"},
             image=image,
             thinking=False,

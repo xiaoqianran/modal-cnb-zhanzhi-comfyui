@@ -13,6 +13,24 @@ import math
 import logging
 
 
+def get_detailer_options(hook):
+    getter = getattr(hook, "get_detailer_options", None)
+    return getter() if getter is not None else {}
+
+
+def get_detailer_detection_hook(hook):
+    if type(hook) is AdvancedOptionsDetailerHook:
+        return None
+    if type(hook) is DetailerHookCombine:
+        hook1 = get_detailer_detection_hook(hook.hook1)
+        hook2 = get_detailer_detection_hook(hook.hook2)
+        if hook1 is None:
+            return hook2
+        if hook2 is None:
+            return hook1
+    return hook
+
+
 class PixelKSampleHook:
     cur_step = 0
     total_step = 0
@@ -90,6 +108,9 @@ class PixelKSampleHookCombine(PixelKSampleHook):
 
 
 class DetailerHookCombine(PixelKSampleHookCombine):
+    def get_detailer_options(self):
+        return {**get_detailer_options(self.hook1), **get_detailer_options(self.hook2)}
+
     def cycle_latent(self, latent):
         latent = self.hook1.cycle_latent(latent)
         latent = self.hook2.cycle_latent(latent)
@@ -106,8 +127,8 @@ class DetailerHookCombine(PixelKSampleHookCombine):
         return image
 
     def get_custom_noise(self, seed, noise, is_touched):
-        noise_1st, is_touched = self.hook1.get_custom_noise(seed, noise, is_touched)
-        noise_2nd, is_touched = self.hook2.get_custom_noise(seed, noise, is_touched)
+        noise, is_touched = self.hook1.get_custom_noise(seed, noise, is_touched)
+        noise, is_touched = self.hook2.get_custom_noise(seed, noise, is_touched)
         return noise, is_touched
 
     def get_custom_sampler(self):
@@ -117,7 +138,15 @@ class DetailerHookCombine(PixelKSampleHookCombine):
             return self.hook2.get_custom_sampler()
 
     def get_skip_sampling(self):
-        return self.hook1.get_skip_sampling() and self.hook2.get_skip_sampling()
+        pending = [self.hook2, self.hook1]
+        sampling_hooks = []
+        while pending:
+            hook = pending.pop()
+            if type(hook) is DetailerHookCombine:
+                pending.extend((hook.hook2, hook.hook1))
+            elif type(hook) is not AdvancedOptionsDetailerHook:
+                sampling_hooks.append(hook)
+        return bool(sampling_hooks) and all(hook.get_skip_sampling() for hook in sampling_hooks)
     
     def should_retry_patch(self, patch):
         return self.hook1.should_retry_patch(patch) or self.hook2.should_retry_patch(patch)
@@ -174,6 +203,9 @@ class SimpleStepsScheduleHook(PixelKSampleHook):
 
 
 class DetailerHook(PixelKSampleHook):
+    def get_detailer_options(self):
+        return {}
+
     def cycle_latent(self, latent):
         return latent
 
@@ -196,6 +228,15 @@ class DetailerHook(PixelKSampleHook):
         return False
 
 
+class AdvancedOptionsDetailerHook(DetailerHook):
+    def __init__(self, options):
+        super().__init__()
+        self.options = options.copy()
+
+    def get_detailer_options(self):
+        return self.options.copy()
+
+
 class CustomSamplerDetailerHookProvider(DetailerHook):
     def __init__(self, sampler):
         super().__init__()
@@ -203,15 +244,6 @@ class CustomSamplerDetailerHookProvider(DetailerHook):
 
     def get_custom_sampler(self):
         return self.sampler
-
-
-# class CustomNoiseDetailerHookProvider(DetailerHook):
-#     def __init__(self, noise):
-#         super().__init__()
-#         self.noise = noise
-#
-#     def get_custom_noise(self, seed, noise, is_start):
-#         return self.noise
 
 
 class VariationNoiseDetailerHookProvider(DetailerHook):
@@ -228,9 +260,8 @@ class VariationNoiseDetailerHookProvider(DetailerHook):
 
         mixed_noise = ((1 - self.variation_strength) * noise + self.variation_strength * noise_2nd)
 
-        # NOTE: Since the variance of the Gaussian noise in mixed_noise has changed, it must be corrected through scaling.
         scale_factor = math.sqrt((1 - self.variation_strength) ** 2 + self.variation_strength ** 2)
-        corrected_noise = mixed_noise / scale_factor  # Scale the noise to maintain variance of 1
+        corrected_noise = mixed_noise / scale_factor
 
         return corrected_noise, True
 
@@ -246,7 +277,6 @@ class SimpleDetailerDenoiseSchedulerHook(DetailerHook):
             gap = self.target_denoise - denoise
             current_denoise = denoise + gap * progress
         else:
-            # ignore hook if total cycle <= 1
             current_denoise = denoise
 
         return model, seed, steps, cfg, sampler_name, scheduler, positive, negative, latent, current_denoise
@@ -281,11 +311,10 @@ class CoreMLHook(DetailerHook):
         crop_ratio = crop_w/crop_h
         target_ratio = self.w/self.h
         if crop_ratio < target_ratio:
-            # shrink height
             top_gap = by1 - y1
             bottom_gap = y2 - by2
 
-            gap_ratio = top_gap / bottom_gap
+            gap_ratio = top_gap / (top_gap + bottom_gap) if top_gap + bottom_gap > 0 else 0.5
 
             target_height = 1/target_ratio*crop_w
             delta_height = crop_h - target_height
@@ -295,11 +324,10 @@ class CoreMLHook(DetailerHook):
             crop_region = x1, new_y1, x2, new_y2
 
         elif crop_ratio > target_ratio:
-            # shrink width
             left_gap = bx1 - x1
             right_gap = x2 - bx2
 
-            gap_ratio = left_gap / right_gap
+            gap_ratio = left_gap / (left_gap + right_gap) if left_gap + right_gap > 0 else 0.5
 
             target_width = target_ratio*crop_h
             delta_width = crop_w - target_width
@@ -314,7 +342,6 @@ class CoreMLHook(DetailerHook):
         return self.w, self.h
 
 
-# REQUIREMENTS: BlenderNeko/ComfyUI Noise
 class InjectNoiseHook(PixelKSampleHook):
     def __init__(self, source, seed, start_strength, end_strength):
         super().__init__()
@@ -339,7 +366,6 @@ class InjectNoiseHook(PixelKSampleHook):
 
         noise = NoisyLatentImage().create_noisy_latents(self.source, seed, size[3] * 8, size[2] * 8, size[0])[0]
 
-        # inj noise
         mask = None
         if 'noise_mask' in samples:
             mask = samples['noise_mask']
@@ -379,7 +405,6 @@ class UnsamplerHook(PixelKSampleHook):
 
         logging.info(f"[Impact Pack] UnsamplerHook: end_at_step = {end_at_step}")
 
-        # inj noise
         mask = None
         if 'noise_mask' in samples:
             mask = samples['noise_mask']
@@ -419,7 +444,6 @@ class InjectNoiseHookForDetailer(DetailerHook):
 
         noise = NoisyLatentImage().create_noisy_latents(self.source, seed, size[3] * 8, size[2] * 8, size[0])[0]
 
-        # inj noise
         mask = None
         if 'noise_mask' in samples:
             mask = samples['noise_mask']
@@ -464,7 +488,6 @@ class UnsamplerDetailerHook(DetailerHook):
         end_at_step = self.start_end_at_step + (self.end_end_at_step - self.start_end_at_step) * cur_step / total_step
         end_at_step = int(end_at_step)
 
-        # inj noise
         mask = None
         if 'noise_mask' in samples:
             mask = samples['noise_mask']
@@ -579,15 +602,13 @@ class BlackPatchRetryHook(DetailerHook):
         self.var_thresh = var_thresh
 
     def should_retry_patch(self, cropped_region):
-        # remove the first dimension (batch_size)
         if cropped_region.ndim == 4:
             assert cropped_region.shape[0] == 1
             cropped_region = cropped_region.squeeze(0)
         
-        # turn image to grayscape
         if cropped_region.ndim == 3:
             assert cropped_region.shape[-1] in [1, 3]
-            cropped_region = cropped_region.mean(axis=-1)  # simple average grayscale
+            cropped_region = cropped_region.mean(axis=-1)
 
         mean = cropped_region.mean()
         var = cropped_region.var()
