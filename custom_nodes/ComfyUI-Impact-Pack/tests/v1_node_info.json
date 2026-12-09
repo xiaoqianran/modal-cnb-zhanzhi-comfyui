@@ -1479,7 +1479,7 @@
   "name": "ImpactMakeTileSEGS",
   "display_name": "Make Tile SEGS",
   "description": "",
-  "category": "ImpactPack/__for_testing",
+  "category": "ImpactPack/Util",
   "output_node": false,
   "has_intermediate_output": false,
   "search_aliases": []
@@ -3037,7 +3037,7 @@
      {
       "default": 5,
       "min": 0,
-      "max": 100,
+      "max": 1024,
       "step": 1
      }
     ],

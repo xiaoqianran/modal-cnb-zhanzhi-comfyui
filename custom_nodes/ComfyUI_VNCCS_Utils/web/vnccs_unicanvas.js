@@ -2,22 +2,22 @@
  * VNCCS UniCanvas - in-node infinite canvas for SDXL img2img/inpaint.
  */
 
-import { UniCanvasPoseEditor } from "./unicanvas/pose.mjs?v=1795000443103";
-import { POSE_ICON, isImageLayer, serializePose, poseGenerationLayer, poseCharacterIssue, mergePoseCache } from "./unicanvas/pose_state.mjs?v=1795000443103";
+import { UniCanvasPoseEditor } from "./unicanvas/pose.mjs?v=1796576669385";
+import { POSE_ICON, isImageLayer, serializePose, poseGenerationLayer, poseCharacterIssue, mergePoseCache } from "./unicanvas/pose_state.mjs?v=1796576669385";
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
-import { PanoramaOrbitControl, snapAxisAngles } from "./unicanvas/panorama_orbit.mjs?v=1795000443103";
-import { DEFAULT_PANORAMA_CAMERA, PANORAMA_MAX_VIEW, PanoramaDocument, normalizePanorama, isPanoramaCandidate, trimPanoramaHistory } from "./unicanvas/panorama.mjs?v=1795000443103";
+import { PanoramaOrbitControl, snapAxisAngles } from "./unicanvas/panorama_orbit.mjs?v=1796576669385";
+import { DEFAULT_PANORAMA_CAMERA, PANORAMA_MAX_VIEW, PanoramaDocument, normalizePanorama, isPanoramaCandidate, trimPanoramaHistory } from "./unicanvas/panorama.mjs?v=1796576669385";
 import { installCustomSelects } from "./shared/custom_select.mjs?v=20261104-scaled-menu";
-import { installUniCanvasInputTools } from "./unicanvas/input_tools.mjs?v=1795000443103";
-import { canvasRequest, installCanvasDocuments } from "./unicanvas/documents.mjs?v=1795000443103";
-import { installUniCanvasLayerTools, compositeBlendModeToPsd } from "./unicanvas/layer_tools.mjs?v=1795000443103";
-import { MODEL_MEMORY_ASSET_FIELDS, sharedModelMemory } from "./unicanvas/model_memory.mjs?v=1795000443103";
-import { installInferenceScaleEdit, inferenceScaleMegapixels, inferenceScaleFromMegapixels, INFERENCE_SCALE_MP_MIN, INFERENCE_SCALE_MP_MAX, INFERENCE_SCALE_MP_STEP } from "./unicanvas/scale_edit.mjs?v=1795000443103";
-import { buildRemoveBgSettings } from "./unicanvas/remove_bg.mjs?v=1795000443103";
-import { AUTO_NAME_MODEL_SETTING, AUTO_NAME_MODELS, AUTO_NAME_SETTING, maybeAutoNameLayer, resolveAutoNameModel } from "./unicanvas/naming.mjs?v=1795000443103";
-import { pickRenderLodScale } from "./unicanvas/render_lod.mjs?v=1795000443103";
-import { loadConfigReferences, resolveConfigDrawSettings } from "./unicanvas/config_bridge.mjs?v=1795000443103";
+import { installUniCanvasInputTools } from "./unicanvas/input_tools.mjs?v=1796576669385";
+import { canvasRequest, installCanvasDocuments } from "./unicanvas/documents.mjs?v=1796576669385";
+import { installUniCanvasLayerTools, compositeBlendModeToPsd } from "./unicanvas/layer_tools.mjs?v=1796576669385";
+import { MODEL_MEMORY_ASSET_FIELDS, sharedModelMemory } from "./unicanvas/model_memory.mjs?v=1796576669385";
+import { installInferenceScaleEdit, inferenceScaleMegapixels, inferenceScaleFromMegapixels, INFERENCE_SCALE_MP_MIN, INFERENCE_SCALE_MP_MAX, INFERENCE_SCALE_MP_STEP } from "./unicanvas/scale_edit.mjs?v=1796576669385";
+import { buildRemoveBgSettings } from "./unicanvas/remove_bg.mjs?v=1796576669385";
+import { AUTO_NAME_MODEL_SETTING, AUTO_NAME_MODELS, AUTO_NAME_SETTING, maybeAutoNameLayer, resolveAutoNameModel } from "./unicanvas/naming.mjs?v=1796576669385";
+import { pickRenderLodScale } from "./unicanvas/render_lod.mjs?v=1796576669385";
+import { loadConfigReferences, resolveConfigDrawSettings } from "./unicanvas/config_bridge.mjs?v=1796576669385";
 import {
   EMPTY_CROP,
   TRANSFORM_MODE_LABELS,
@@ -49,11 +49,11 @@ import {
   snapAngle,
   transformDraftBounds,
   translateQuad,
-} from "./unicanvas/transform.mjs?v=1795000443103";
+} from "./unicanvas/transform.mjs?v=1796576669385";
 import {
   forceUniCanvasPresetModelSettings,
   getUniCanvasPresetModelName,
-} from "./unicanvas/presets.mjs?v=1795000443103";
+} from "./unicanvas/presets.mjs?v=1796576669385";
 import {
   buildUniCanvasBboxCompositeCanvas,
   installUniCanvasWidgetModes,
@@ -62,10 +62,10 @@ import {
   syncUniCanvasStandaloneSidebarTab,
   teardownUniCanvasWidgetModes,
   UNICANVAS_STANDALONE_SETTING_ID,
-} from "./unicanvas/modes.mjs?v=1795000443103";
-import { UNICANVAS_QWEN21_MODULE } from "./unicanvas/qwen21.mjs?v=1795000443103";
-import { installUniCanvasHelpTooltips } from "./unicanvas/help.mjs?v=1795000443103";
-import { MODEL_DEPENDENCIES_CSS, checkModelDependencies, disposeModelDependencies } from "./unicanvas/model_dependencies.mjs?v=1795000443103";
+} from "./unicanvas/modes.mjs?v=1796576669385";
+import { UNICANVAS_QWEN21_MODULE } from "./unicanvas/qwen21.mjs?v=1796576669385";
+import { installUniCanvasHelpTooltips } from "./unicanvas/help.mjs?v=1796576669385";
+import { MODEL_DEPENDENCIES_CSS, checkModelDependencies, disposeModelDependencies } from "./unicanvas/model_dependencies.mjs?v=1796576669385";
 
 // ---------------------------------------------------------------------------
 // Staleness gate: keep the tab's extension code in sync with the files on disk
@@ -78,7 +78,7 @@ import { MODEL_DEPENDENCIES_CSS, checkModelDependencies, disposeModelDependencie
 // This probe fetches the served entry with cache: "no-store", compares
 // versions, and reloads the page once when they differ (a sessionStorage guard
 // prevents reload loops; matching versions clear it again).
-const VNCCS_UNICANVAS_VERSION = "1795000443103";
+const VNCCS_UNICANVAS_VERSION = "1796576669385";
 (() => {
   if (typeof window === "undefined" || typeof sessionStorage === "undefined") return;
   const guardKey = "vnccs-unicanvas-version-reload";
@@ -128,8 +128,8 @@ const VNCCS_UNICANVAS_VERSION = "1795000443103";
     event.preventDefault();
   }, true);
 })();
-import { PROMPT_GUIDE_CSS, indexModelDescriptors, promptGuideText, referenceConventionHint, referenceSlotName, renderPromptGuide, resolvePromptGuide } from "./unicanvas/prompt_guide.mjs?v=1795000443103";
-import { PROMPT_ENHANCE_CSS, bindEnhanceSettingsReader, buildPromptEnhanceSettings, installPromptEnhance, promptEnhancePayload, promptEnhanceSettingDefs, stripEnhanceSettings, syncPromptEnhance } from "./unicanvas/prompt_enhance.mjs?v=1795000443103";
+import { PROMPT_GUIDE_CSS, indexModelDescriptors, promptGuideText, referenceConventionHint, referenceSlotName, renderPromptGuide, resolvePromptGuide } from "./unicanvas/prompt_guide.mjs?v=1796576669385";
+import { PROMPT_ENHANCE_CSS, bindEnhanceSettingsReader, buildPromptEnhanceSettings, installPromptEnhance, promptEnhancePayload, promptEnhanceSettingDefs, stripEnhanceSettings, syncPromptEnhance } from "./unicanvas/prompt_enhance.mjs?v=1796576669385";
 
 const VNCCS_DONATE_BANNER_URL = new URL("./shared/assets/VNCCS_Donate_Button.png", import.meta.url).href;
 
@@ -155,6 +155,13 @@ const STYLES = `
 .vnccs-uc-preview-stage { position:absolute; inset:0; width:100%; height:100%; display:block; pointer-events:none; z-index:4; }
 .vnccs-uc-hud { position:absolute; left:10px; top:10px; zoom:var(--vnccs-uc-ui-scale); display:flex; gap:6px; align-items:center; pointer-events:none; }
 .vnccs-uc-chip { background:rgba(10,10,15,.72); border:1px solid var(--uc-border); border-radius:8px; padding:5px 8px; color:var(--uc-muted); }
+.vnccs-uc-bbox-size { pointer-events:auto; }
+.vnccs-uc-bbox-size:has(input:enabled) { cursor:text; }
+.vnccs-uc-bbox-axis { position:relative; }
+.vnccs-uc-bbox-axis > input { position:absolute; inset:0; width:100%; height:100%; margin:0; padding:0; border:0; background:transparent; color:inherit; font:inherit; opacity:0; pointer-events:auto; }
+.vnccs-uc-bbox-axis > input:disabled { pointer-events:none; }
+.vnccs-uc-bbox-axis:focus-within > span { visibility:hidden; }
+.vnccs-uc-bbox-axis > input:focus { opacity:1; outline:1px solid var(--uc-accent); outline-offset:1px; }
 .vnccs-uc-generation-progress { grid-column:2; grid-row:2; position:relative; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:10px; align-items:center; padding:7px 12px 9px; background:rgba(10,10,15,.9); border-bottom:1px solid rgba(255,143,163,.24); box-sizing:border-box; pointer-events:none; min-width:0; visibility:hidden; opacity:0; transition:opacity .16s ease; }
 .vnccs-uc-generation-progress.visible { visibility:visible; opacity:1; }
 .vnccs-uc-progress-label { color:var(--uc-text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:700; }
@@ -279,7 +286,7 @@ const STYLES = `
 .vnccs-uc-field { display:flex; flex-direction:column; gap:4px; min-width:62px; color:var(--uc-muted); }
 .vnccs-uc-field.inline { flex-direction:row; align-items:center; }
 .vnccs-uc-range { width:82px; accent-color:var(--uc-accent); }
-.vnccs-uc-mode-loader-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:6px; }
+.vnccs-uc-mode-loader-row, .vnccs-uc-qwen21-cache { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:6px; }
 .vnccs-uc-generation-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:10px 8px; padding-top:2px; }
 .vnccs-uc-generation-grid .wide { grid-column:1 / -1; }
 .vnccs-uc-stack { display:flex; flex-direction:column; gap:6px; padding:8px; }
@@ -294,7 +301,7 @@ const STYLES = `
 /* While a linked config supplies the model assets, the Mode list is the only family picker left, so
    its panel stays open in Presets mode collapsed to the Mode field (Loader + asset pickers stay in
    the Custom tab). Without a linked config the class is never applied. */
-.vnccs-uc-model-panel.vnccs-uc-mode-only > :not(.vnccs-uc-infer-scale) { display:none; }
+.vnccs-uc-model-panel.vnccs-uc-mode-only > :not(.vnccs-uc-infer-scale, .vnccs-uc-qwen21-cache) { display:none; }
 /* Linked config: model, family, turbo, LoRAs and references all come from it, so their controls are gone.
    Left: prompts, denoise, inference scale, steps, sampler, scheduler, CFG and seed. */
 .vnccs-uc-config-linked .vnccs-uc-model-tabs,
@@ -887,6 +894,11 @@ function getUniCanvasModelLoader(loaderType) {
   return UNICANVAS_MODEL_LOADERS[key] || UNICANVAS_MODEL_LOADERS.checkpoint;
 }
 
+const QWEN21_CACHE_OPTIONS = {
+  qwen21_cache_device: { auto: "Auto", gpu: "GPU", cpu: "CPU", off: "Off" },
+  qwen21_cache_dtype: { default: "Default", int8: "INT8", int4: "INT4" },
+};
+
 function makeDefaultUniCanvasSettings() {
   return {
     ...UNICANVAS_MODEL_MODULES.sdxl.defaults,
@@ -902,6 +914,8 @@ function makeDefaultUniCanvasSettings() {
     auto_name_layers: false,
     remove_bg_edit_model: "qwen_image21",
     edit_reference_images: [],
+    qwen21_cache_device: "auto",
+    qwen21_cache_dtype: "default",
     qwen21_turbo_enabled: false,
     qwen21_turbo_previous_settings: null,
     minimax_h3_frame_count: 5,
@@ -1008,7 +1022,6 @@ class UniCanvasWidget {
     this.layers = [];
     this.panorama = null;
     this.activeLayerId = null;
-    this.lastHudHTML = "";
     this.tool = "move";
     this.view = { x: 0, y: 0, scale: 1 };
     this.origin = { x: -512, y: -512 };
@@ -1312,6 +1325,8 @@ class UniCanvasWidget {
           ${this._escape(field.label)}<select class="vnccs-uc-select" data-setting="${this._escape(field.setting)}"></select>
         </label>`)
     ).join("");
+    const cacheOptions = (key) => Object.entries(QWEN21_CACHE_OPTIONS[key])
+      .map(([value, label]) => `<option value="${value}">${label}</option>`).join("");
     this.promptBox.innerHTML = `
       <div class="vnccs-uc-field">
         <div class="vnccs-uc-prompt-head"><span>Prompt</span><button class="vnccs-uc-prompt-help" type="button" data-action="prompt-help" data-prompt-help aria-expanded="false" aria-label="How to prompt this model" title="How to prompt this model">?</button></div>
@@ -1341,6 +1356,10 @@ class UniCanvasWidget {
           <label class="vnccs-uc-field" data-config-override>Loader<select class="vnccs-uc-select" data-setting="model_loader">${modelLoaderOptions}</select></label>
         </div>
         <label class="vnccs-uc-infer-scale"><span>Inference scale</span><input class="vnccs-uc-range" data-setting="inference_scale" type="range" min="0.5" max="3" step="0.05" value="${this.formatSettingNumber(Math.min(3, Math.max(0.5, Number(this.settings.inference_scale) || 1)), 3)}"><span class="vnccs-uc-infer-size" data-inference-size></span></label>
+        <div class="vnccs-uc-qwen21-cache" data-qwen21-cache hidden>
+          <label class="vnccs-uc-field">KV cache device<select class="vnccs-uc-select" data-setting="qwen21_cache_device">${cacheOptions("qwen21_cache_device")}</select></label>
+          <label class="vnccs-uc-field">KV cache precision<select class="vnccs-uc-select" data-setting="qwen21_cache_dtype">${cacheOptions("qwen21_cache_dtype")}</select></label>
+        </div>
         ${loaderFields}
         <label class="vnccs-uc-field" data-family-field="krea2_edit" data-config-override title="Krea2 Identity Edit adapter: required for editing with this model">
           Edit LoRA<select class="vnccs-uc-select" data-setting="krea2_edit_lora_name"></select>
@@ -1442,7 +1461,7 @@ class UniCanvasWidget {
     this.undoBtn = this._button(UI_ICONS.undo, "vnccs-uc-icon", () => this.undo(), "Undo");
     this.redoBtn = this._button(UI_ICONS.redo, "vnccs-uc-icon", () => this.redo(), "Redo");
     this.fitBtn = this._button("Fit", "vnccs-uc-btn", () => this.fitView(), "Fit");
-    this.snapBtn = this._button(UI_ICONS.snap, "vnccs-uc-icon", () => this.toggleSnapToGrid(), "Snap to grid: off = the generation box moves freely, on = 64 px steps (Ctrl: 8 px)");
+    this.snapBtn = this._button(UI_ICONS.snap, "vnccs-uc-icon", () => this.toggleSnapToGrid(), "Snap to grid: move and resize the generation box in 1 px steps when off, 64 px when on (Ctrl/Cmd: 8 px)");
     this.zoomResetBtn = this._button("100%", "vnccs-uc-btn vnccs-uc-zoom-reset", () => this.resetZoom(), "Reset zoom to 100%");
     this.zoomResetBtn.hidden = true;
     this.gearBtn = this._button(UI_ICONS.gear, "vnccs-uc-icon vnccs-uc-gear", () => this.openUniCanvasSettings(), "UniCanvas settings");
@@ -1694,11 +1713,11 @@ class UniCanvasWidget {
   }
 
   get historyGestureActive() {
-    return Boolean(this.panoramaOrbit?.gesture) || (this.isPointerDown && !["pan", "zoom-drag", "idle"].includes(this.pointerMode));
+    return Boolean(this.bboxSizeEdit || this.panoramaOrbit?.gesture) || (this.isPointerDown && !["pan", "zoom-drag", "idle"].includes(this.pointerMode));
   }
 
   get generationEditSelector() {
-    return '.vnccs-uc-layers-section, [data-transform-action], [data-control^="transform-"], .vnccs-uc-pose-root, .vnccs-uc-panorama-controls, .vnccs-uc-sam-panel, .vnccs-uc-layer-menu, [data-tool="pose"], [data-enhance], [data-preset-download], [data-turbo-download]';
+    return '.vnccs-uc-layers-section, [data-transform-action], [data-control^="transform-"], .vnccs-uc-pose-root, .vnccs-uc-panorama-controls, .vnccs-uc-sam-panel, .vnccs-uc-layer-menu, [data-tool="pose"], [data-enhance], [data-preset-download], [data-turbo-download], [data-bbox-dimension]';
   }
 
   isInteractionBlocked(event) {
@@ -2564,7 +2583,7 @@ class UniCanvasWidget {
     this.canvas.addEventListener("pointercancel", (e) => this.onPointerUp(e), { signal: eventSignal });
     this._flushStateBeforeUnload = (event) => {
       let unsaved = Boolean(this.pendingStateUpload || this.stateUploadsPending || this.settingsSyncTimer || this.fullSyncTimer
-        || this._pendingStateCacheId || this._stateSaveFailed || this.isPointerDown || this.transformDraft || this.poseEditor?.isGestureActive?.());
+        || this._pendingStateCacheId || this._stateSaveFailed || this.isPointerDown || this.bboxSizeEdit || this.transformDraft || this.poseEditor?.isGestureActive?.());
       if (unsaved && this._protectedStateJSON && !this._isRestoring && !this._stateRestoreFailed) {
         try {
           const state = this.buildSerializedState(true);
@@ -3153,7 +3172,7 @@ class UniCanvasWidget {
     const configLinked = this._isConfigLinked();
     this.container.querySelectorAll("[data-model-panel]").forEach((panel) => {
       const panelMode = panel.dataset.modelPanel;
-      // Linked: only the Custom panel stays, cut down to the inference scale row.
+      // Linked: only the Custom panel stays, with the local inference controls.
       panel.classList.toggle("vnccs-uc-mode-only", configLinked && panelMode === "custom");
       panel.style.display = configLinked ? (panelMode === "custom" ? "" : "none") : (panelMode === mode ? "" : "none");
     });
@@ -3201,6 +3220,14 @@ class UniCanvasWidget {
     this.syncConfigOverride();
     const h3Panel = this.container.querySelector("[data-h3-panel]");
     const moduleKey = getUniCanvasModelModule(this.settings.generation_mode).key;
+    const cacheRow = this.container.querySelector("[data-qwen21-cache]");
+    if (cacheRow) {
+      const presetMode = !configLinked && mode === "presets" ? this.getActivePreset()?.settings?.generation_mode : null;
+      cacheRow.hidden = getUniCanvasModelModule(presetMode || moduleKey).key !== "qwen_image21";
+      const panelMode = configLinked ? "custom" : mode;
+      const scale = this.container.querySelector(`[data-model-panel="${panelMode}"] .vnccs-uc-infer-scale`);
+      if (scale && scale.nextElementSibling !== cacheRow) scale.after(cacheRow);
+    }
     if (h3Panel) {
       const h3Active = moduleKey === "minimax_h3";
       h3Panel.style.display = h3Active ? "" : "none";
@@ -3210,7 +3237,7 @@ class UniCanvasWidget {
     // generic Steps row is hidden for every family that owns one.
     const editStepsHints = {
       flux_klein: "Guided edit - the working area is re-sampled under the prompt and denoise settings; Edit model references condition the result. Steps control the sampling depth.",
-      qwen_image21: "Reference edit at full denoise. Connected images are <image1>, <image2>, ...; the working area comes first when Use Layers is enabled and an image is present.",
+      qwen_image21: "Inpaint references start at <image1>. Use Layers adds the clean working area after the uploads in Inpaint, and first in reference edits.",
       krea2_edit: "Identity edit - the working area is the background (image 1); one Edit model reference is the character to put into it (image 2). Krea2 takes at most these two pictures.",
     };
     const editStepsPanel = this.container.querySelector("[data-edit-steps-panel]");
@@ -3536,6 +3563,10 @@ class UniCanvasWidget {
 
   normalizeGenerationSettings() {
     this.forceSelectedPresetModelSettings();
+    for (const [key, options] of Object.entries(QWEN21_CACHE_OPTIONS)) {
+      const choices = Object.keys(options);
+      if (!choices.includes(this.settings[key])) this.settings[key] = choices[0];
+    }
     // Stored scales remain side multipliers; the standalone UI uses VNCCS megapixel steps.
     this.settings.inference_scale = Math.min(3, Math.max(0.5, Number(this.settings.inference_scale) || 1));
     if (this.standalone) this.settings.inference_scale = inferenceScaleFromMegapixels(inferenceScaleMegapixels(this.settings.inference_scale));
@@ -3696,31 +3727,36 @@ class UniCanvasWidget {
   }
 
   updateDenoiseControlInput(target) {
+    if (this.getModelBase() === "qwen_image21") return;
     const key = this.getDenoiseControlSetting();
     this.settings[key] = Math.max(0, Math.min(this.getDenoiseControlMax(), this.parseNumericInput(target, this.settings[key])));
     this.syncDenoiseControls(target);
   }
 
   syncDenoiseControls(source = null) {
+    const qwen = this.getModelBase() === "qwen_image21";
+    if (this.denoiseControl) this.denoiseControl.hidden = qwen;
+    if (qwen) return;
     const key = this.getDenoiseControlSetting();
-    const fullDenoise = this.getModelBase() === "qwen_image21";
     const likeness = key === "krea2_likeness";
-    const fallback = likeness ? 4 : key === "fun_controlnet_strength" || key === "anima_lllite_strength" ? 1 : 0.65;
+    const controlNet = key === "fun_controlnet_strength" || key === "anima_lllite_strength";
+    const fallback = likeness ? 4 : controlNet ? 1 : 0.65;
     const max = this.getDenoiseControlMax();
-    const value = fullDenoise ? 1 : Math.max(0, Math.min(max, Number(this.settings[key] ?? fallback) || 0));
+    const value = Math.max(0, Math.min(max, Number(this.settings[key] ?? fallback) || 0));
     this.settings[key] = value;
     const label = this.denoiseControl?.querySelector("[data-denoise-label]");
-    if (label) label.textContent = likeness ? "Likeness" : key === "fun_controlnet_strength" || key === "anima_lllite_strength" ? "ControlNet strength" : "Denoise";
+    if (label) label.textContent = likeness ? "Likeness" : controlNet ? "ControlNet strength" : "Denoise";
     this.denoiseControl?.querySelectorAll('[data-setting="denoise"]').forEach((el) => {
       if (!(el instanceof HTMLInputElement)) return;
+      el.min = "0";
       el.max = String(max);
       el.step = likeness ? "0.1" : "0.01";
-      el.disabled = fullDenoise;
+      el.disabled = false;
       el.setAttribute("aria-label", label?.textContent || "Denoise");
-      el.title = fullDenoise ? "Qwen Edit 2.1 generates from an empty latent at full denoise. Use Layers controls the canvas reference." : likeness
+      el.title = likeness
         ? "Reference likeness: 1 = baseline, 4 = recommended. Higher values preserve appearance more strongly; lower values allow larger edits."
         : label?.textContent || "Denoise";
-      if (el !== source || fullDenoise) el.value = this.formatSettingNumber(value, 2);
+      if (el !== source) el.value = this.formatSettingNumber(value, 2);
     });
   }
 
@@ -3880,14 +3916,102 @@ class UniCanvasWidget {
 
   updateHud() {
     if (!this.hud) return;
+    if (!this.hudChips) this.initHud();
     const inferenceSize = this.getInferenceSize();
     this.updateInferenceSizeLabels(inferenceSize);
     this.updateZoomResetButton();
-    const hudHTML = `<span class="vnccs-uc-chip">${this.tool}</span><span class="vnccs-uc-chip">${Math.round(this.view.scale * 100)}%</span><span class="vnccs-uc-chip">${this.bbox.width}×${this.bbox.height}</span><span class="vnccs-uc-chip">infer ${inferenceSize.width}×${inferenceSize.height}</span>`;
-    if (hudHTML !== this.lastHudHTML) {
-      this.lastHudHTML = hudHTML;
-      this.hud.innerHTML = hudHTML;
+    const { tool, zoom, inference, dimensions } = this.hudChips;
+    const labels = [[tool, this.tool], [zoom, `${Math.round(this.view.scale * 100)}%`],
+      [inference, `infer ${inferenceSize.width}×${inferenceSize.height}`]];
+    for (const [label, text] of labels) {
+      if (label.textContent !== text) label.textContent = text;
     }
+    const disabled = !this.canEditBboxSize();
+    for (const input of dimensions) {
+      const text = String(this.bbox[input.dataset.bboxDimension]);
+      if (input.previousElementSibling.textContent !== text) input.previousElementSibling.textContent = text;
+      if (this.bboxSizeEdit?.input !== input && input.value !== text) input.value = text;
+      if (input.disabled !== disabled) input.disabled = disabled;
+    }
+  }
+
+  initHud() {
+    const axis = (key) => `<span class="vnccs-uc-bbox-axis"><span aria-hidden="true"></span><input type="text" inputmode="numeric" spellcheck="false" data-bbox-dimension="${key}" aria-label="Generation box ${key}" title="Generation box ${key} in pixels"></span>`;
+    this.hud.innerHTML = `<span class="vnccs-uc-chip"></span><span class="vnccs-uc-chip"></span><span class="vnccs-uc-chip vnccs-uc-bbox-size">${axis("width")}×${axis("height")}</span><span class="vnccs-uc-chip"></span>`;
+    const [tool, zoom, size, inference] = this.hud.children;
+    const dimensions = size.querySelectorAll("[data-bbox-dimension]");
+    this.hudChips = { tool, zoom, inference, dimensions };
+    size.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || !this.canEditBboxSize()) return;
+      let input = event.target.closest(".vnccs-uc-bbox-axis")?.querySelector("input");
+      if (!input) {
+        const [width, height] = dimensions;
+        const split = (width.getBoundingClientRect().right + height.getBoundingClientRect().left) / 2;
+        input = event.clientX < split ? width : height;
+      }
+      if (input === event.target && input === input.ownerDocument.activeElement) return;
+      event.preventDefault();
+      input.focus({ preventScroll: true });
+    });
+    for (const input of dimensions) {
+      input.addEventListener("focus", () => {
+        if (!this.canEditBboxSize()) return;
+        this.bboxSizeEdit = { input, before: { ...this.bbox }, revision: this._documentRevision };
+        input.select();
+      });
+      input.addEventListener("input", () => this.previewBboxSize(input));
+      input.addEventListener("blur", () => this.finishBboxSizeEdit(input));
+      input.addEventListener("keydown", (event) => {
+        event.stopPropagation();
+        this.handleBboxSizeKey(event);
+      });
+    }
+  }
+
+  handleBboxSizeKey(event) {
+    if (event.key !== "Escape" || this.bboxSizeEdit?.input !== event.target) return;
+    event.preventDefault();
+    this.finishBboxSizeEdit(event.target, true);
+    event.target.blur();
+  }
+
+  canEditBboxSize() {
+    return !this._disposed && !this._isRestoring && !this.editingBlocked && !this.isPointerDown && !this.panorama
+      && !this.transformDraft && !this.isStagingActive();
+  }
+
+  previewBboxSize(input) {
+    const edit = this.bboxSizeEdit;
+    if (edit?.input !== input || edit.revision !== this._documentRevision || !this.canEditBboxSize()) return;
+    const axis = input.dataset.bboxDimension;
+    const raw = input.value.trim();
+    const pixels = Number(raw);
+    const next = { ...this.bbox, [axis]: pixels };
+    const valid = /^\d+$/.test(raw) && Number.isSafeInteger(pixels) && pixels >= 64 && next.width * next.height <= 4096 ** 2;
+    if (!valid || pixels === this.bbox[axis]) return;
+    this.bbox = next;
+    this.syncInferenceControls();
+    this.requestRender();
+  }
+
+  finishBboxSizeEdit(input, cancel = false) {
+    const edit = this.bboxSizeEdit;
+    if (edit?.input !== input) return;
+    this.bboxSizeEdit = null;
+    if (this._disposed || this._isRestoring || edit.revision !== this._documentRevision) return;
+    const axis = input.dataset.bboxDimension;
+    if (this.bbox[axis] !== edit.before[axis]) {
+      if (cancel) {
+        this.bbox = edit.before;
+        this.syncInferenceControls();
+        this.requestRender();
+      } else {
+        this.pushHistoryEntry({ kind: "bbox", before: edit.before, after: { ...this.bbox } });
+        this.flushSettingsToWidget();
+      }
+    }
+    this.updateHud();
+    this.updateHistoryButtons();
   }
 
   getStageViewportSize() {
@@ -3975,6 +4099,7 @@ class UniCanvasWidget {
     if (this.isPointerDown) return;
     const navigation = e.button === 1 || (e.button === 0 && (this.tool === "pan" || (this.tool === "move" && e.altKey)));
     if (this._isRestoring || this._disposed || this._canvasOperation || (this.editingBlocked && !navigation)) return;
+    this.bboxSizeEdit?.input.blur();
     if (this.panorama && !this.editingBlocked) {
       if (this.panoramaOrbit?.gesture) this.panoramaOrbit.finish();
       this.panorama.flushCamera();
@@ -4136,7 +4261,7 @@ class UniCanvasWidget {
       this.setStageScale(this.zoomDragStart.scale * scaleFactor, this.zoomDragStart.center);
     } else if (this.pointerMode === "bbox-move") {
       if (this.isStagingActive()) return;
-      const grid = this.bboxGridStep(e, true);
+      const grid = this.bboxGridStep(e);
       this.bbox.x = this.roundToMultiple(this.dragStart.bbox.x + point.x - this.dragStart.point.x, grid);
       this.bbox.y = this.roundToMultiple(this.dragStart.bbox.y + point.y - this.dragStart.point.y, grid);
     } else if (this.pointerMode === "bbox-resize") {
@@ -5436,31 +5561,30 @@ class UniCanvasWidget {
     return null;
   }
 
-  // Snap uses 64 px, or a finer step with Ctrl/Cmd. Free moves stay pixel-exact.
-  bboxGridStep(event, moving) {
-    if (this.snapToGrid) {
-      if (event?.ctrlKey || event?.metaKey) return moving ? 8 : this.getGridSize();
-      return MOVE_SNAP_GRID_SIZE;
-    }
-    return moving ? 1 : this.getGridSize();
+  bboxGridStep(event) {
+    if (!this.snapToGrid) return 1;
+    if (event?.ctrlKey || event?.metaKey) return 8;
+    return MOVE_SNAP_GRID_SIZE;
   }
 
   resizeBbox(point, event) {
     const box = { ...this.dragStart.bbox };
     const handle = this.dragStart.bboxHandle || "";
-    const grid = this.bboxGridStep(event, false);
+    const grid = this.bboxGridStep(event);
+    const resizeWidth = handle.includes("w") || handle.includes("e");
+    const resizeHeight = handle.includes("n") || handle.includes("s");
     const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     let left = box.x;
     let right = box.x + box.width;
     let top = box.y;
     let bottom = box.y + box.height;
     if (event?.altKey) {
-      if (handle.includes("w") || handle.includes("e")) {
+      if (resizeWidth) {
         const halfWidth = Math.abs(point.x - center.x);
         left = center.x - halfWidth;
         right = center.x + halfWidth;
       }
-      if (handle.includes("n") || handle.includes("s")) {
+      if (resizeHeight) {
         const halfHeight = Math.abs(point.y - center.y);
         top = center.y - halfHeight;
         bottom = center.y + halfHeight;
@@ -5471,10 +5595,8 @@ class UniCanvasWidget {
       if (handle.includes("n")) top = point.y;
       if (handle.includes("s")) bottom = point.y;
     }
-    if (right - left < 64) handle.includes("w") ? left = right - 64 : right = left + 64;
-    if (bottom - top < 64) handle.includes("n") ? top = bottom - 64 : bottom = top + 64;
-    let width = this.roundToMultiple(Math.max(64, right - left), grid);
-    let height = this.roundToMultiple(Math.max(64, bottom - top), grid);
+    let width = resizeWidth ? this.roundToMultiple(Math.max(64, right - left), grid) : box.width;
+    let height = resizeHeight ? this.roundToMultiple(Math.max(64, bottom - top), grid) : box.height;
     if (event?.shiftKey && !event?.altKey) {
       const ratio = box.width / box.height;
       if (width / height > ratio) width = this.roundToMultiple(height * ratio, grid);
@@ -5761,14 +5883,7 @@ class UniCanvasWidget {
     // Standalone pose editing draws the frame on the preview canvas above the 3D view.
     if (!this.poseEditor?.hidesBbox()) this.drawBbox(ctx);
     ctx.restore();
-    const inferenceSize = this.getInferenceSize();
-    this.updateInferenceSizeLabels(inferenceSize);
-    this.updateZoomResetButton();
-    const hudHTML = `<span class="vnccs-uc-chip">${this.tool}</span><span class="vnccs-uc-chip">${Math.round(this.view.scale * 100)}%</span><span class="vnccs-uc-chip">${this.bbox.width}×${this.bbox.height}</span><span class="vnccs-uc-chip">infer ${inferenceSize.width}×${inferenceSize.height}</span>`;
-    if (hudHTML !== this.lastHudHTML) {
-      this.lastHudHTML = hudHTML;
-      this.hud.innerHTML = hudHTML;
-    }
+    this.updateHud();
     this.updateStagingControls();
     this.updateTransformControls();
     this.updateSamControls();
@@ -7553,11 +7668,12 @@ class UniCanvasWidget {
       return;
     }
     const mode = poseRequest ? "img2img" : !hasRaster ? "txt2img" : rasterCoversBbox ? "inpaint" : "outpaint";
+    const qwenInpaint = modelBase === "qwen_image21" && mode === "inpaint";
     const imageCanvas = this.makeExportCanvas("image", inferenceSize, {
       fillBackground: mode === "img2img",
       forceOpaqueContentAlpha: mode === "outpaint" && modelBase !== "qwen_image21",
     });
-    const userMaskCanvas = this.makeExportCanvas("mask", inferenceSize);
+    const userMaskCanvas = this.makeExportCanvas("mask", qwenInpaint ? outputSize : inferenceSize);
     const maskCanvas = mode === "outpaint" ? this.makeOutpaintMaskCanvas(userMaskCanvas, inferenceSize, requestSettings) : userMaskCanvas;
     const batchSize = Math.max(1, Math.min(99, Math.round(Number(requestSettings.batch_size) || 1)));
     requestSettings.batch_size = batchSize;
@@ -9301,14 +9417,22 @@ class UniCanvasWidget {
       grid.innerHTML = "";
       const max = this.maxEditReferenceImages();
       const list = this.editReferenceImages();
-      const layersFirst = this.settings.edit_use_layers_as_reference !== false
-        && (this.getModelBase() !== "qwen_image21" || this.getRasterContentInBboxStats().nonzeroAlphaPixels > 0);
+      let layersFirst = this.settings.edit_use_layers_as_reference !== false;
+      let qwenInpaint = false;
+      if (this.getModelBase() === "qwen_image21") {
+        const imagePixels = this.getRasterContentInBboxStats().nonzeroAlphaPixels;
+        const bboxPixels = Math.max(1, Math.round(this.bbox.width) * Math.round(this.bbox.height));
+        qwenInpaint = imagePixels >= bboxPixels && this.hasMaskContentInBbox();
+        layersFirst = imagePixels > 0 && (imagePixels < bboxPixels || (layersFirst && !qwenInpaint));
+      }
       count.textContent = this.standalone
         ? `${list.length + Number(layersFirst)} / ${max + Number(layersFirst)}`
         : `${list.length} / ${max}`;
-      if (this.standalone || this.getModelBase() === "qwen_image21") hint.textContent = layersFirst
-        ? "Image 1 uses all visible image layers inside the selection bbox. Uploaded images follow it."
-        : "Uploaded images start at image 1. Canvas layers are not used as a reference.";
+      if (this.standalone || this.getModelBase() === "qwen_image21") hint.textContent = qwenInpaint
+        ? "Uploaded images start at image 1. Use Layers adds the clean canvas after the uploads."
+        : layersFirst
+          ? "Image 1 uses all visible image layers inside the selection bbox. Uploaded images follow it."
+          : "Uploaded images start at image 1. Canvas layers are not used as a reference.";
       list.forEach((data, index) => {
         const label = referenceSlotName(this.modelDescriptors, this.settings.generation_mode, index + (layersFirst ? 2 : 1)).text;
         const cell = document.createElement("div");

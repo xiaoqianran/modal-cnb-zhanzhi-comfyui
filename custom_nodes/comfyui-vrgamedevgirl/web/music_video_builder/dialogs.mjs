@@ -1,5 +1,9 @@
 import { getJson, makeEditorImageUrl, postJson } from "./comfy_api.mjs";
-import { makeButton, makeField, makeInput, makeMiniButton, toast } from "./controls.mjs";
+import { llmText, makeButton, makeField, makeInput, makeMiniButton, toast } from "./controls.mjs";
+import { MANAGER_MISSING_TEXT, builtInLine, installButtonState, managerNoteText, missingNodeIds, nodeBadge } from "./custom_nodes_status.mjs";
+import { renderCatalogTab } from "./catalog_models_tab.mjs";
+import { renderDmadModelsTab } from "./dmad_models_tab.mjs";
+import { wireInstallButton } from "./model_install_button.mjs";
 import {
   ERNIE_MODEL_DOWNLOADS,
   FLUX_KLEIN_4B_MODEL_DOWNLOADS,
@@ -31,8 +35,8 @@ export function recordGemmaBatchFailure(key, segment, sceneLabel, error, debugPa
     key,
     segmentId: String(segment?.id || ""),
     sceneLabel: sceneLabel || "Unknown scene",
-    error: String(error?.message || error || "Unknown Gemma error"),
-    raw: raw || cleaned || "(raw Gemma output was not attached)",
+    error: String(error?.message || error || llmText("Unknown Gemma error")),
+    raw: raw || cleaned || llmText("(raw Gemma output was not attached)"),
     cleaned,
     debugPath: String(debugPath || error?.gemmaDebugPath || ""),
     timestamp: new Date().toISOString(),
@@ -150,7 +154,9 @@ export function createBaseProgressWindow(title, options = {}) {
   status.textContent = "Starting...";
   const sceneDetails = document.createElement("div");
   sceneDetails.style.cssText = "display:none;margin-top:12px;padding-top:12px;border-top:1px solid #164e63;";
-  body.append(status, sceneDetails);
+  const actions = document.createElement("div");
+  actions.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;";
+  body.append(status, actions, sceneDetails);
   const barOuter = document.createElement("div");
   barOuter.style.cssText = "height:8px;background:#164e63;border-radius:999px;margin:0 12px 12px;overflow:hidden;";
   const barInner = document.createElement("div");
@@ -194,15 +200,34 @@ export function createBaseProgressWindow(title, options = {}) {
   lastProgressWindow = registration;
   return {
     set(message, percent = null) {
+      actions.replaceChildren();
       status.textContent = message;
       if (percent !== null) barInner.style.width = `${Math.max(5, Math.min(100, percent))}%`;
       const firstLine = String(message || title).split(/\r?\n/)[0] || title;
       restore.textContent = `${title}: ${firstLine}`;
     },
     setHtml(html, percent = null) {
+      actions.replaceChildren();
       status.innerHTML = html;
       if (percent !== null) barInner.style.width = `${Math.max(5, Math.min(100, percent))}%`;
       restore.textContent = title;
+    },
+    setActions(items) {
+      actions.replaceChildren();
+      for (const item of items) {
+        const button = makeButton(item.label, "primary");
+        button.addEventListener("click", async () => {
+          button.disabled = true;
+          try {
+            await item.onClick();
+          } catch (error) {
+            toast(String(error?.message || error), true);
+          } finally {
+            button.disabled = false;
+          }
+        });
+        actions.append(button);
+      }
     },
     setSceneDetails(details = {}) {
       const images = Array.isArray(details.images) ? details.images : [];
@@ -340,7 +365,26 @@ export function showFinalVideoReadyModal(videoPath) {
   };
 }
 
-export function showModelDownloadModal({ modelSelections = [] } = {}) {
+// `select` is the label of a Select models tab to open on (the dialog opens on Select models with that tab showing).
+export function showModelDownloadModal({ modelSelections = [], select = "" } = {}) {
+  // A tab that installs its files itself. `cards` are shown when the Builder has the file catalog, `groups` (plain links) when it does not.
+  const catalogTab = ({ id, label, category, intro, cards, groups }) => ({
+    id,
+    label,
+    groups,
+    render: (panel) =>
+      renderCatalogTab(panel, {
+        category,
+        groups: cards,
+        intro,
+        showFolders: (group) => showFolderHint(group),
+        fallback: () => {
+          panel.style.display = "grid";
+          panel.style.flexDirection = "";
+          renderGroups(groups);
+        },
+      }),
+  });
   const tabs = [
     {
       id: "ltx",
@@ -362,45 +406,64 @@ export function showModelDownloadModal({ modelSelections = [] } = {}) {
         },
       ],
     },
-    {
+    // Image Models, LLM Models and MiniMax H3 install their files into the right ComfyUI model folders (catalog_models_tab.mjs). The
+    // `cards` are the groups of the Builder's model catalog (core/model_catalog.json), `groups` the plain download links shown instead
+    // when the Builder has no installer for them.
+    catalogTab({
       id: "image-models",
       label: "Image Models",
+      category: "image",
+      intro: "Tick the image models you want, then click Install Selected. Each file is saved into the right ComfyUI model folder for you. Nothing is ticked by default, so you only download what you use.",
+      cards: [
+        { title: "ZImage", note: "Core ZImage Turbo diffusion model, Qwen text encoder, and VAE." },
+        { title: "Krea2", note: "Krea2 text-to-image model used by the Reference Builder Krea 2 option." },
+        { title: "MOSS-Image", note: "MOSS-Image option in Generate Subject/Location Reference. The 8-step Turbo LoRA and the Edit LoRA are optional. They are saved as moss_image_sft_8_steps_dmd_lora.safetensors and moss_image_edit_lora.safetensors, and the Edit LoRA needs a newer ComfyUI." },
+        { title: "Flux/Klein 9B", note: "9B is higher quality. 4B is smaller and lighter. The 9B diffusion model is gated on Hugging Face: accept its licence on its page, then save your Hugging Face token in the box at the top of this tab (H3 Studio: also in Menu > App Settings) and it installs like the others. Without a token, download it from its page.", hint: "Flux/Klein 9B" },
+        { title: "Flux/Klein 4B", note: "4B is smaller and lighter." },
+        { title: "Ernie Image", note: "Ernie diffusion model, Ministral text encoder, and VAE." },
+      ],
       groups: [
         { title: "ZImage", note: "Core ZImage Turbo diffusion model, Qwen text encoder, and VAE.", downloads: ZIMAGE_MODEL_DOWNLOADS },
-        { title: "Krea2", note: "Krea2 text-to-image model used by the Reference Builder Krea2 + ZImage enhancer option.", downloads: KREA2_MODEL_DOWNLOADS },
-        { title: "MOSS-Image", note: "MOSS-Image option in Generate Subject/Location Reference. The 8-step Turbo LoRA is optional and needs a rename (see folder locations).", downloads: MOSS_IMAGE_MODEL_DOWNLOADS },
+        { title: "Krea2", note: "Krea2 text-to-image model used by the Reference Builder Krea 2 option.", downloads: KREA2_MODEL_DOWNLOADS },
+        { title: "MOSS-Image", note: "MOSS-Image option in Generate Subject/Location Reference. The 8-step Turbo LoRA and the Edit LoRA are optional. Their buttons install the files for you as moss_image_sft_8_steps_dmd_lora.safetensors and moss_image_edit_lora.safetensors, and the Edit LoRA needs a newer ComfyUI.", downloads: MOSS_IMAGE_MODEL_DOWNLOADS },
         { title: "Flux/Klein 9B", note: "9B is higher quality. 4B is smaller and lighter.", downloads: FLUX_KLEIN_9B_MODEL_DOWNLOADS },
         { title: "Flux/Klein 4B", note: "4B is smaller and lighter.", downloads: FLUX_KLEIN_4B_MODEL_DOWNLOADS },
         { title: "Ernie Image", note: "Ernie diffusion model, Ministral text encoder, and VAE.", downloads: ERNIE_MODEL_DOWNLOADS },
       ],
-    },
-    {
+    }),
+    catalogTab({
       id: "llm",
       label: "LLM Models",
-      subTabs: [
-        {
-          id: "gemma",
-          label: "Gemma",
-          groups: [
-            { title: "LLM / Gemma", note: "SuperGemma is used for text prompting. Gemma Vision GGUF plus its matching mmproj are used for image-reference prompting.", downloads: GEMMA_LLM_MODEL_DOWNLOADS },
-          ],
-        },
-        {
-          id: "qwen",
-          label: "Qwen",
-          groups: [
-            { title: "LLM / Qwen", note: "Qwen3.8 requires both a chosen GGUF model (including all shards for that quantization) and its matching vision mmproj. Rename the projector to qwen-mmproj-BF16.gguf so it is not confused with Gemma's mmproj-BF16.gguf.", downloads: QWEN_LLM_MODEL_DOWNLOADS },
-          ],
-        },
+      category: "llm",
+      intro: "Local LLM models for prompt writing. Each Install Recommended button installs that card's files into ComfyUI/models/LLM. Starred files are the recommended ones. For Qwen, tick another quantization instead if you want a different size.",
+      cards: [
+        { title: "Gemma", note: "SuperGemma is used for text prompting. Gemma Vision GGUF plus its matching mmproj are used for image-reference prompting.", hint: "LLM / Gemma" },
+        { title: "Qwen", note: "Qwen3.8 needs one GGUF model and its vision mmproj. Pick one quantization: a bigger file is more accurate and needs more memory. The mmproj is saved as qwen-mmproj-BF16.gguf so it is not confused with Gemma's mmproj-BF16.gguf.", hint: "LLM / Qwen" },
       ],
-    },
-    {
+      groups: [
+        { title: "LLM / Gemma", note: "SuperGemma is used for text prompting. Gemma Vision GGUF plus its matching mmproj are used for image-reference prompting.", downloads: GEMMA_LLM_MODEL_DOWNLOADS },
+        { title: "LLM / Qwen", note: "Qwen3.8 requires both a chosen GGUF model (including all shards for that quantization) and its matching vision mmproj. Rename the projector to qwen-mmproj-BF16.gguf so it is not confused with Gemma's mmproj-BF16.gguf.", downloads: QWEN_LLM_MODEL_DOWNLOADS },
+      ],
+    }),
+    catalogTab({
       id: "minimax",
       label: "MiniMax H3",
+      category: "minimax",
+      intro: "Install Recommended downloads the files the Builder selects by default: the Ref2VA diffusion model, the Qwen3-VL text encoder, both VAEs, the Turbo LoRAs and the latent upscaler. Every file goes into the right ComfyUI folder. Tick any other variant to install it too. The diffusion models are large, so check the size first.",
+      cards: [
+        { title: "Core models", note: "The diffusion model, text encoder and VAEs the Builder selects by default for MiniMax H3 rendering.", hint: "MiniMax H3" },
+        { title: "More diffusion models (official)", note: "Other official variants. FL2VA is first and last frame to video, Ref2VA is reference to video. Pruned and quantized files are smaller. Select one that matches your render mode.", hint: "MiniMax H3" },
+        { title: "More diffusion models (Singularity)", note: "Community Singularity fine-tunes for reference to video.", hint: "MiniMax H3" },
+        { title: "LoRAs (Kijai)", note: "Turbo LoRAs by Kijai. The starred one is the Builder's default for 3 Pass.", hint: "MiniMax H3" },
+        { title: "LoRAs (LightX2V Turbo)", note: "LightX2V Turbo LoRAs in ComfyUI format. The starred one is the Builder's default for 2 Pass.", hint: "MiniMax H3" },
+        { title: "Latent upscaler", note: "The MiniMax H3 latent upscaler model used by the 2 Pass workflows. ComfyUI 0.44.0 and newer has the node built in, the model file is separate.", hint: "MiniMax H3" },
+      ],
       groups: [
         { title: "MiniMax H3", note: "Required diffusion model, Qwen3-VL text encoder, video VAE, and audio VAE for MiniMax H3 rendering.", downloads: MINIMAX_H3_MODEL_DOWNLOADS },
       ],
-    },
+    }),
+    // Installs the two DMAD LoRAs into models/loras (dmad_models_tab.mjs). render returns a function that stops its polling.
+    { id: "dmad", label: "Dmad Models", custom: true, render: renderDmadModelsTab },
     { id: "custom-nodes", label: "Custom Nodes", custom: true },
   ];
   const backdrop = document.createElement("div");
@@ -427,7 +490,29 @@ export function showModelDownloadModal({ modelSelections = [] } = {}) {
   const tabButtons = new Map();
   const activeSubTabs = new Map();
 
+  // A download that installs itself (item.install) follows its progress. Leaving the tab or closing the dialog stops that.
+  let installStops = [];
+  const stopInstallButtons = () => {
+    for (const stop of installStops) stop();
+    installStops = [];
+  };
+
+  // Where a card's files live in ComfyUI (`MODEL_FOLDER_HINTS`, by `hint` or the title of the card).
+  const showFolderHint = (group) => {
+    const pre = document.createElement("pre");
+    pre.textContent = MODEL_FOLDER_HINTS[group.hint || group.title] || "No folder location listed yet.";
+    pre.style.cssText = "white-space:pre-wrap;margin:0;padding:12px;border:1px solid #334155;border-radius:8px;background:#020617;color:#bae6fd;font-size:12px;line-height:1.45;overflow:auto;";
+    showInfoModal({
+      title: `${group.title} Folder Locations`,
+      lines: [
+        "Place the files here, then restart ComfyUI if the dropdowns do not refresh.",
+        pre,
+      ],
+    });
+  };
+
   const renderGroups = (groups) => {
+    stopInstallButtons();
     body.replaceChildren();
     for (const group of groups) {
       const card = document.createElement("div");
@@ -443,16 +528,7 @@ export function showModelDownloadModal({ modelSelections = [] } = {}) {
       folderButton.addEventListener("click", (event) => {
         event.preventDefault();
         event.stopPropagation();
-        const pre = document.createElement("pre");
-        pre.textContent = MODEL_FOLDER_HINTS[group.title] || "No folder location listed yet.";
-        pre.style.cssText = "white-space:pre-wrap;margin:0;padding:12px;border:1px solid #334155;border-radius:8px;background:#020617;color:#bae6fd;font-size:12px;line-height:1.45;overflow:auto;";
-        showInfoModal({
-          title: `${group.title} Folder Locations`,
-          lines: [
-            "Place the files here, then restart ComfyUI if the dropdowns do not refresh.",
-            pre,
-          ],
-        });
+        showFolderHint(group);
       });
       titleRow.append(groupTitle, folderButton);
       const note = document.createElement("div");
@@ -469,11 +545,34 @@ export function showModelDownloadModal({ modelSelections = [] } = {}) {
         button.style.fontSize = "16px";
         button.style.padding = "12px 16px";
         button.style.borderRadius = "7px";
-        button.addEventListener("click", (event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          window.open(item.url, "_blank", "noopener,noreferrer");
-        });
+        if (item.install) {
+          installStops.push(wireInstallButton(button, item));
+        } else {
+          button.addEventListener("click", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (item.choices?.length) {
+              const choices = document.createElement("div");
+              choices.style.cssText = "display:flex;flex-direction:column;gap:12px;";
+              for (const choice of item.choices) {
+                const open = makeButton(choice.label, "primary");
+                open.addEventListener("click", () => window.open(choice.url, "_blank", "noopener,noreferrer"));
+                choices.append(open);
+              }
+              showInfoModal({
+                title: "MiniMax H3 Diffusion Models",
+                lines: [
+                  "Choose a collection, then download the model variant you want from its Hugging Face page.",
+                  choices,
+                  "Place downloaded checkpoints in your ComfyUI diffusion_models folder, then refresh the model list. Select a checkpoint that matches your render mode.",
+                ],
+                confirmLabel: "Close",
+              });
+              return;
+            }
+            window.open(item.url, "_blank", "noopener,noreferrer");
+          });
+        }
         buttons.append(button);
       }
       card.append(titleRow, note, buttons);
@@ -500,14 +599,23 @@ export function showModelDownloadModal({ modelSelections = [] } = {}) {
     restartNote.textContent = "Installs run through ComfyUI-Manager (cm_cli): packs in the Comfy Registry install by registry id, the rest from GitHub. Fully close and restart ComfyUI, then refresh your browser, before using newly installed nodes.";
     restartNote.style.cssText = "padding:10px 12px;border:1px solid #854d0e;border-radius:7px;background:#422006;color:#fde68a;font-size:12px;line-height:1.4;";
     const managerMissing = document.createElement("div");
-    managerMissing.textContent = "ComfyUI-Manager is not installed in ComfyUI’s Python, so nodes cannot be installed from here. Start ComfyUI with --enable-manager, or run pip install -r manager_requirements.txt from the ComfyUI folder, then restart ComfyUI.";
+    managerMissing.textContent = MANAGER_MISSING_TEXT;
     managerMissing.style.cssText = "display:none;padding:10px 12px;border:1px solid #b91c1c;border-radius:7px;background:#450a0a;color:#fecaca;font-size:12px;line-height:1.4;";
     const list = document.createElement("div");
     list.style.cssText = "display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px;";
     body.append(intro, actions, restartNote, managerMissing, list);
     let managerAvailable = true;
+    let managerNote = {};
+    let comfyuiVersion = "";
+    // Every answer of the status route says whether nodes can be installed, why not, and which ComfyUI this is.
+    const readStatus = (result) => {
+      managerAvailable = result.manager_available !== false;
+      managerNote = result;
+      comfyuiVersion = String(result.comfyui_version || "");
+    };
 
     const draw = (statuses = []) => {
+      managerMissing.textContent = managerNoteText(managerNote);
       managerMissing.style.display = managerAvailable ? "none" : "";
       installAll.disabled = !managerAvailable;
       const byId = new Map(statuses.map((item) => [item.id, item]));
@@ -522,27 +630,30 @@ export function showModelDownloadModal({ modelSelections = [] } = {}) {
         name.textContent = item.label;
         name.style.cssText = "font-size:17px;font-weight:900;color:#f8fafc;";
         const badge = document.createElement("span");
-        const installed = item.current || status?.installed;
-        badge.textContent = installed ? "Installed" : "Missing";
+        const shown = nodeBadge(item, status);
+        const installed = shown.kind === "ok";
+        badge.textContent = shown.text;
         badge.style.cssText = `font-size:11px;font-weight:900;padding:4px 7px;border-radius:999px;background:${installed ? "#14532d" : "#7f1d1d"};color:${installed ? "#bbf7d0" : "#fecaca"};`;
         heading.append(name, badge);
         const note = document.createElement("div");
         note.textContent = item.note;
         note.style.cssText = "font-size:13px;line-height:1.4;color:#cbd5e1;min-height:36px;";
         const source = document.createElement("div");
-        source.textContent = status?.source === "registry"
+        source.textContent = builtInLine(status, comfyuiVersion) || (status?.source === "registry"
           ? `Source: Comfy Registry (${status.install})`
-          : status?.source === "github" ? "Source: GitHub (not in the Comfy Registry)" : "";
+          : status?.source === "github" ? "Source: GitHub (not in the Comfy Registry)"
+          : status?.source === "pip" ? `Source: NVIDIA Python index (pip install ${status.install})` : "");
         source.style.cssText = "font-size:12px;color:#94a3b8;";
         const buttons = document.createElement("div");
         buttons.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;margin-top:auto;";
         const repo = makeMiniButton("Open Repository");
         repo.addEventListener("click", () => window.open(item.url, "_blank", "noopener,noreferrer"));
-        const install = makeMiniButton(item.current ? "Included" : (status?.installed ? "Reinstall Requirements" : "Install"));
-        install.disabled = Boolean(item.current) || !managerAvailable;
+        const button = installButtonState(item, status, managerAvailable);
+        const install = makeMiniButton(button.text);
+        install.disabled = button.disabled;
         install.style.background = installed ? "#334155" : "#1d4ed8";
         install.style.borderColor = installed ? "#64748b" : "#60a5fa";
-        if (item.current) install.title = "This is the currently installed Video Builder pack.";
+        if (item.current && button.disabled) install.title = "This is the currently installed Video Builder pack.";
         install.addEventListener("click", async () => {
           install.disabled = true;
           install.textContent = "Installing...";
@@ -550,13 +661,13 @@ export function showModelDownloadModal({ modelSelections = [] } = {}) {
             const result = await postJson("/vrgdg/video_builder/custom_nodes/install", { ids: [item.id] }, 1200000);
             toast(`${item.label} installed. Restart ComfyUI before using it.`);
             const refreshed = await getJson("/vrgdg/video_builder/custom_nodes/status");
-            managerAvailable = refreshed.manager_available !== false;
+            readStatus(refreshed);
             draw(refreshed.nodes || []);
           } catch (error) {
             toast(String(error?.message || error), true);
           } finally {
-            install.disabled = !managerAvailable;
-          install.textContent = status?.installed ? "Reinstall Requirements" : "Install";
+            install.disabled = button.disabled;
+            install.textContent = button.text;
           }
         });
         buttons.append(repo, install);
@@ -571,7 +682,7 @@ export function showModelDownloadModal({ modelSelections = [] } = {}) {
         if (result.custom_nodes_dir) {
           intro.textContent = `Checking ComfyUI custom nodes folder: ${result.custom_nodes_dir}`;
         }
-        managerAvailable = result.manager_available !== false;
+        readStatus(result);
         draw(result.nodes || []);
       } catch (error) {
         draw([]);
@@ -586,7 +697,7 @@ export function showModelDownloadModal({ modelSelections = [] } = {}) {
       installAll.textContent = "Installing Missing...";
       try {
         const current = await getJson("/vrgdg/video_builder/custom_nodes/status");
-        const missing = (current.nodes || []).filter((item) => !item.installed).map((item) => item.id);
+        const missing = missingNodeIds(current.nodes);
         if (!missing.length) {
           toast("All Video Builder custom nodes are already installed.");
         } else {
@@ -604,7 +715,16 @@ export function showModelDownloadModal({ modelSelections = [] } = {}) {
     await load();
   };
 
+  // A tab can start something that keeps running (the Dmad Models download progress). Leaving the tab or closing the dialog stops it.
+  let stopTabWork = () => {};
   const renderTab = (tab) => {
+    stopTabWork();
+    stopTabWork = () => {};
+    stopInstallButtons();
+    if (tab.render) {
+      stopTabWork = tab.render(body) || (() => {});
+      return;
+    }
     if (tab.custom) {
       renderCustomNodes();
       return;
@@ -726,6 +846,8 @@ export function showModelDownloadModal({ modelSelections = [] } = {}) {
   selectModels.onclick = () => choose("select");
   downloadModels.onclick = () => choose("download");
   const finish = () => {
+    stopTabWork();
+    stopInstallButtons();
     restoreSelection();
     document.removeEventListener("keydown", onKeyDown);
     backdrop.remove();
@@ -745,6 +867,11 @@ export function showModelDownloadModal({ modelSelections = [] } = {}) {
   backdrop.addEventListener("click", (event) => {
     if (event.target === backdrop) finish();
   });
+  const wanted = select ? selectionButtons.find(([entry]) => entry.label === select) : null;
+  if (wanted) {
+    choose("select");
+    selectPanel(wanted[0]);
+  }
 }
 
 export function showTextInputModal({ title, label, value = "", placeholder = "", confirmLabel = "Continue" } = {}) {

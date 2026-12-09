@@ -46,10 +46,10 @@ from .modules.impact.impact_pack import (
     PixelKSampleUpscalerProvider, PixelKSampleUpscalerProviderPipe, IterativeLatentUpscale, IterativeImageUpscale, PixelTiledKSampleUpscalerProvider,
     PixelTiledKSampleUpscalerProviderPipe, TwoSamplersForMaskUpscalerProvider, TwoSamplersForMaskUpscalerProviderPipe, PixelKSampleHookCombine,
     DenoiseScheduleHookProvider, StepsScheduleHookProvider, CfgScheduleHookProvider, NoiseInjectionHookProvider, UnsamplerHookProvider,
-    CoreMLDetailerHookProvider, CustomSamplerDetailerHookProvider, DetailerHookCombine, NoiseInjectionDetailerHookProvider,
+    CoreMLDetailerHookProvider, CropRegionEqualMarginDetailerHookProvider, CropRegionMultipleDetailerHookProvider, SamplingSizeDetailerHookProvider, CustomSamplerDetailerHookProvider, DetailerHookCombine, NoiseInjectionDetailerHookProvider,
     UnsamplerDetailerHookProvider, DenoiseSchedulerDetailerHookProvider, VariationNoiseDetailerHookProvider, BitwiseAndMask, SubtractMask, AddMask,
     MaskRectArea, MaskRectAreaAdvanced, SegsBitwiseAndMask, SegsBitwiseAndMaskForEach, FlattenMask, ToBinaryMask, ImageSender, ImageReceiver,
-    LatentSender, LatentReceiver, ImpactWildcardProcessor, ImpactWildcardEncode, ImpactSchedulerAdapter,
+    LatentSender, LatentReceiver, ImpactWildcardProcessor, ImpactWildcardEncode, ImpactSchedulerAdapter, CropRegionXYFactorDetailerHookProvider,
 )
 from .modules.impact.detectors import (
     SAMDetectorCombined, SAMDetectorSegmented, BboxDetectorForEach, SegmDetectorForEach, SimpleDetectorForAnimateDiff, SAM2VideoDetectorSEGS,
@@ -64,7 +64,7 @@ from .modules.impact.logics import (
     ImpactCompare, ImpactConditionalBranch, ImpactConditionalBranchSelMode, ImpactIfNone, ImpactConvertDataType, ImpactLogicalOperators, ImpactInt,
     ImpactFloat, ImpactBoolean, ImpactValueSender, ImpactValueReceiver, ImpactImageInfo, ImpactLatentInfo, ImpactMinMax, ImpactNeg,
     ImpactConditionalStopIteration, ImpactExecutionOrderController, ImpactListBridge, ImpactQueueTrigger, ImpactQueueTriggerCountdown,
-    ImpactSetWidgetValue, ImpactNodeSetMuteState, ImpactControlBridge, ImpactNotEmptySEGS, ImpactSleep, ImpactRemoteBoolean, ImpactRemoteInt,
+    ImpactSetWidgetValue, ImpactNodeSetMuteState, ImpactControlBridge, ImpactNotEmptySEGS, ImpactNotEmptyMask, ImpactSleep, ImpactRemoteBoolean, ImpactRemoteInt,
 )
 from .modules.impact.util_nodes import (
     MasksToMaskList, MaskListToMaskBatch, ImageListToImageBatch, ImageMaskSwitch, GeneralSwitch, GeneralInversedSwitch, ReencodeLatent,
@@ -72,7 +72,7 @@ from .modules.impact.util_nodes import (
     StringSelector, StringListToString, WildcardPromptFromString, RemoveNoiseMask, ImpactLogger, ImpactDummyInput,
 )
 from .modules.impact.segs_nodes import (
-    EmptySEGS, MediaPipeFaceMeshToSEGS, MaskToSEGS, MaskToSEGS_for_AnimateDiff, DefaultImageForSEGS, RemoveImageFromSEGS, ControlNetApplySEGS,
+    EmptySEGS, MediaPipeFaceMeshToSEGS, MaskToSEGS, MaskToSEGS_for_AnimateDiff, DefaultImageForSEGS, RemoveImageFromSEGS, SEGSApplyCropRegionHook, ControlNetApplySEGS,
     ControlNetApplyAdvancedSEGS, ControlNetClearSEGS, IPAdapterApplySEGS, DecomposeSEGS, AssembleSEGS, DecomposeSEGSList, AssembleSEGSList,
     From_SEG_ELT, Edit_SEG_ELT, Dilate_SEG_ELT, DilateMask, GaussianBlurMask, DilateMaskInSEGS, GaussianBlurMaskInSEGS, SEG_ELT_BBOX_ScaleBy,
     From_SEG_ELT_bbox, From_SEG_ELT_crop_region, Count_Elts_in_SEGS, SegsToCombinedMask, SEGSUpscaler, SEGSUpscalerPipe, SEGSDetailer, SEGSPreview,
@@ -93,6 +93,7 @@ from .modules.impact.bridge_nodes import (
 from .modules.impact.hook_nodes import (
     PreviewDetailerHookProvider, BlackPatchRetryHookProvider, LamaRemoverDetailerHookProvider, DetailerAdvancedOptionsHook,
     SEGSOrderedFilterDetailerHookProvider, SEGSRangeFilterDetailerHookProvider, SEGSLabelFilterDetailerHookProvider,
+    SEGSRoundCornersDetailerHookProvider,
 )
 from .modules.impact.animatediff_nodes import (
     DetailerForEachPipeForAnimateDiff, SEGSPaste, SEGSDetailerForAnimateDiff,
@@ -160,6 +161,10 @@ NODE_CLASS_MAPPINGS = {
     "NoiseInjectionHookProvider": NoiseInjectionHookProvider,
     "UnsamplerHookProvider": UnsamplerHookProvider,
     "CoreMLDetailerHookProvider": CoreMLDetailerHookProvider,
+    "CropRegionEqualMarginDetailerHookProvider": CropRegionEqualMarginDetailerHookProvider,
+    "CropRegionXYFactorDetailerHookProvider": CropRegionXYFactorDetailerHookProvider,
+    "CropRegionMultipleDetailerHookProvider": CropRegionMultipleDetailerHookProvider,
+    "SamplingSizeDetailerHookProvider": SamplingSizeDetailerHookProvider,
     "PreviewDetailerHookProvider": PreviewDetailerHookProvider,
     "BlackPatchRetryHookProvider": BlackPatchRetryHookProvider,
     "CustomSamplerDetailerHookProvider": CustomSamplerDetailerHookProvider,
@@ -173,6 +178,7 @@ NODE_CLASS_MAPPINGS = {
     "SEGSOrderedFilterDetailerHookProvider": SEGSOrderedFilterDetailerHookProvider,
     "SEGSRangeFilterDetailerHookProvider": SEGSRangeFilterDetailerHookProvider,
     "SEGSLabelFilterDetailerHookProvider": SEGSLabelFilterDetailerHookProvider,
+    "SEGSRoundCornersDetailerHookProvider": SEGSRoundCornersDetailerHookProvider,
     "VariationNoiseDetailerHookProvider": VariationNoiseDetailerHookProvider,
 
     "BitwiseAndMask": BitwiseAndMask,
@@ -194,6 +200,7 @@ NODE_CLASS_MAPPINGS = {
     "ImageListToImageBatch": ImageListToImageBatch,
     "SetDefaultImageForSEGS": DefaultImageForSEGS,
     "RemoveImageFromSEGS": RemoveImageFromSEGS,
+    "ImpactSEGSApplyCropRegionHook": SEGSApplyCropRegionHook,
 
     "BboxDetectorSEGS": BboxDetectorForEach,
     "SegmDetectorSEGS": SegmDetectorForEach,
@@ -334,6 +341,7 @@ NODE_CLASS_MAPPINGS = {
     "ImpactNodeSetMuteState": ImpactNodeSetMuteState,
     "ImpactControlBridge": ImpactControlBridge,
     "ImpactIsNotEmptySEGS": ImpactNotEmptySEGS,
+    "ImpactIsNotEmptyMask": ImpactNotEmptyMask,
     "ImpactSleep": ImpactSleep,
     "ImpactRemoteBoolean": ImpactRemoteBoolean,
     "ImpactRemoteInt": ImpactRemoteInt,
@@ -471,8 +479,10 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "StringListToString": "String List to String",
     "WildcardPromptFromString": "Wildcard Prompt from String",
     "ImpactIsNotEmptySEGS": "SEGS isn't Empty",
+    "ImpactIsNotEmptyMask": "MASK isn't Empty",
     "SetDefaultImageForSEGS": "Set Default Image for SEGS",
     "RemoveImageFromSEGS": "Remove Image from SEGS",
+    "ImpactSEGSApplyCropRegionHook": "Apply Crop Region Hook (SEGS)",
 
     "RemoveNoiseMask": "Remove Noise Mask",
 

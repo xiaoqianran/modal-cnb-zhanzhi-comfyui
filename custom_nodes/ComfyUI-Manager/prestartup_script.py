@@ -51,6 +51,11 @@ message_collapses = [skip_pip_spam]
 import_failed_extensions = set()
 cm_global.variables['cm.on_revision_detected_handler'] = []
 enable_file_logging = True
+# When file logging is on, strip ANSI color/escape codes from the bytes written to
+# the disk log so the file stays plain and readable. The console ALWAYS keeps its
+# original (colored) output -- this only ever touches the file branch of sync_write.
+# Default on; set `strip_ansi_file_logging = False` in config.ini to keep ANSI in the file.
+strip_ansi_file_logging = True
 
 
 def register_message_collapse(f):
@@ -132,12 +137,18 @@ def set_git_executable():
         if git_exe is not None:
             os.environ['GIT_PYTHON_GIT_EXECUTABLE'] = git_exe
 
+def check_strip_ansi_file_logging():
+    global strip_ansi_file_logging
+    if 'strip_ansi_file_logging' in default_conf and default_conf['strip_ansi_file_logging'].lower() == 'false':
+        strip_ansi_file_logging = False
+
 
 read_config()
 set_git_executable()
 read_uv_mode()
 security_check.security_check()
 check_file_logging()
+check_strip_ansi_file_logging()
 
 cm_global.pip_overrides = {}
 
@@ -152,15 +163,6 @@ if os.path.exists(manager_pip_blacklist_path):
             y = x.strip()
             if y != '':
                 cm_global.pip_blacklist.add(y)
-
-
-def remap_pip_package(pkg):
-    if pkg in cm_global.pip_overrides:
-        res = cm_global.pip_overrides[pkg]
-        print(f"[ComfyUI-Manager] '{pkg}' is remapped to '{res}'")
-        return res
-    else:
-        return pkg
 
 
 std_log_lock = threading.Lock()
@@ -290,6 +292,14 @@ try:
     pat_tqdm = r'\d+%.*\[(.*?)\]'
     pat_import_fail = r'seconds \(IMPORT FAILED\):(.*)$'
 
+    # CSI (ECMA-48) escape sequences: ESC [ <params: digits/;/> <?> <final letter>.
+    # Covers SGR colors (\x1b[31m, \x1b[0m, \x1b[1;32m), private modes (\x1b[?25l),
+    # cursor moves and erase codes (\x1b[2J, \x1b[0K). It never matches a real '\n',
+    # so line structure/timestamps are untouched. Self-contained on purpose -- we do
+    # NOT route this through colorama, which is the exact dependency that proved
+    # unreliable in issue #3259.
+    pat_ansi = r'\x1b\[[0-9;?]*[a-zA-Z]'
+
     is_start_mode = True
 
 
@@ -396,15 +406,26 @@ try:
             except OSError:
                 self.console_is_gone = True
 
+        def _file_message(self, message):
+            # The exact bytes that go to the disk log. When strip_ansi_file_logging
+            # is on, ANSI escape sequences are removed so the file is plain and
+            # readable. This is the ONLY place the file content diverges from what
+            # the console receives -- the console path below always uses the
+            # original, unmodified message, so its coloring is never affected.
+            if strip_ansi_file_logging:
+                return re.sub(pat_ansi, '', message)
+            return message
+
         def sync_write(self, message, file_only=False):
             with log_lock:
                 # after close_log() the output goes to the console only
                 if not log_file.closed:
+                    file_message = self._file_message(message)
                     timestamp = current_timestamp()
                     if self.last_char != '\n':
-                        log_file.write(message)
+                        log_file.write(file_message)
                     else:
-                        log_file.write(f"[{timestamp}] {message}")
+                        log_file.write(f"[{timestamp}] {file_message}")
 
                     try:
                         log_file.flush()
@@ -498,6 +519,16 @@ try:
                 if 'Starting server' in message:
                     is_start_mode = False
                     finalize_startup()
+
+            try:
+                if record.exc_info and not record.exc_text:
+                    record.exc_text = logging.Formatter().formatException(record.exc_info)
+                if record.exc_text:
+                    message += '\n' + record.exc_text
+                if record.stack_info:
+                    message += '\n' + record.stack_info
+            except Exception as e:
+                message += f"\n<<logging error>>: the traceback of {record.pathname}:{record.lineno} - {type(e).__name__}"
 
             if stderr_wrapper:
                 stderr_wrapper.sync_write(message+'\n', file_only=True)
@@ -713,16 +744,9 @@ def execute_lazy_install_script(repo_path, executable):
 
         lines = manager_util.robust_readlines(requirements_path)
         for line in lines:
-            package_name = remap_pip_package(line.strip())
-            package_name = package_name.split('#')[0].strip()
-            if package_name and not is_installed(package_name):
-                if '--index-url' in package_name:
-                    s = package_name.split('--index-url')
-                    install_cmd = manager_util.make_pip_cmd(["install", s[0].strip(), '--index-url', s[1].strip()])
-                else:
-                    install_cmd = manager_util.make_pip_cmd(["install", package_name])
-
-                process_wrap(install_cmd, repo_path)
+            install_args = manager_util.pip_install_args(line, cm_global.pip_overrides)
+            if install_args and not is_installed(install_args[0]):
+                process_wrap(manager_util.make_pip_cmd(["install", *install_args]), repo_path)
 
     if os.path.exists(install_script_path) and f'{repo_path}/install.py' not in processed_install:
         processed_install.add(f'{repo_path}/install.py')
@@ -751,7 +775,11 @@ def execute_lazy_cnr_switch(target, zip_url, from_path, to_path, no_deps, custom
     # 1. download
     archive_name = f"CNR_temp_{str(uuid.uuid4())}.zip"  # should be unpredictable name - security precaution
     download_path = os.path.join(custom_nodes_path, archive_name)
-    manager_downloader.download_url(zip_url, custom_nodes_path, archive_name)
+    try:
+        manager_downloader.download_url(zip_url, custom_nodes_path, archive_name)
+    except Exception:
+        manager_downloader.remove_failed_download(custom_nodes_path, archive_name)
+        raise
 
     try:
         extracted = manager_util.switch_package_files(download_path, from_path)

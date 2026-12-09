@@ -366,6 +366,13 @@ def _refmod_create(client: VrgdgApiClient, args: Dict[str, Any]) -> Dict[str, An
     return format_tool_result(res)
 
 @_safe_call
+def _refpack_create(client: VrgdgApiClient, args: Dict[str, Any]) -> Dict[str, Any]:
+    keys = ("name", "type", "parts", "description", "prompt_notes", "quality", "overwrite")
+    body = {key: args[key] for key in keys if args.get(key) is not None}
+    res = client.post("/refpacks", json_data=body)
+    return format_tool_result(res)
+
+@_safe_call
 def _audio_stems_split(client: VrgdgApiClient, args: Dict[str, Any]) -> Dict[str, Any]:
     pid = args["project_id"]
     body = {key: args[key] for key in ("audio_path", "model_name", "device", "input_gain_db") if args.get(key) is not None}
@@ -553,6 +560,48 @@ def _t41_stitch_final(client: VrgdgApiClient, args: Dict[str, Any]) -> Dict[str,
     res = client.post(f"/projects/{pid}/stitch", json_data=args.get("params", {}))
     return format_tool_result(res)
 
+def _thumbnail_body(args: Dict[str, Any]) -> Dict[str, Any]:
+    """Every argument but the project and the revision: the body of a thumbnail route."""
+    return {key: value for key, value in args.items() if key not in ("project_id", "if_match_revision")}
+
+@_safe_call
+def _thumbnail_get(client: VrgdgApiClient, args: Dict[str, Any]) -> Dict[str, Any]:
+    pid = args["project_id"]
+    res = client.get(f"/projects/{pid}/thumbnail")
+    return format_tool_result(res)
+
+@_safe_call
+def _thumbnail_update(client: VrgdgApiClient, args: Dict[str, Any]) -> Dict[str, Any]:
+    pid = args["project_id"]
+    res = client.patch(f"/projects/{pid}/thumbnail", json_data=_thumbnail_body(args), if_match_revision=args.get("if_match_revision"))
+    return format_tool_result(res)
+
+@_safe_call
+def _thumbnail_set_picture(client: VrgdgApiClient, args: Dict[str, Any]) -> Dict[str, Any]:
+    pid = args["project_id"]
+    res = client.post(f"/projects/{pid}/thumbnail/picture", json_data=_thumbnail_body(args),
+                      if_match_revision=args.get("if_match_revision"))
+    return format_tool_result(res)
+
+@_safe_call
+def _thumbnail_frame(client: VrgdgApiClient, args: Dict[str, Any]) -> Dict[str, Any]:
+    pid = args["project_id"]
+    res = client.post(f"/projects/{pid}/thumbnail/frame", json_data=_thumbnail_body(args),
+                      if_match_revision=args.get("if_match_revision"))
+    return format_tool_result(res)
+
+@_safe_call
+def _thumbnail_prompt(client: VrgdgApiClient, args: Dict[str, Any]) -> Dict[str, Any]:
+    pid = args["project_id"]
+    res = client.post(f"/projects/{pid}/thumbnail/prompt", json_data=_thumbnail_body(args))
+    return format_tool_result(res)
+
+@_safe_call
+def _thumbnail_generate(client: VrgdgApiClient, args: Dict[str, Any]) -> Dict[str, Any]:
+    pid = args["project_id"]
+    res = client.post(f"/projects/{pid}/thumbnail/generate", json_data=_thumbnail_body(args))
+    return format_tool_result(res)
+
 @_safe_call
 def _t42_pipeline_build_full_video(client: VrgdgApiClient, args: Dict[str, Any]) -> Dict[str, Any]:
     pid = args["project_id"]
@@ -619,6 +668,13 @@ def _t67_timeline_note_delete(client: VrgdgApiClient, args: Dict[str, Any]) -> D
     pid, nid = args["project_id"], args["note_id"]
     res = client.delete(f"/projects/{pid}/timeline/notes/{nid}", if_match_revision=args.get("if_match_revision"))
     return format_tool_result(res)
+
+@_safe_call
+def _reference_image_generate(client: VrgdgApiClient, args: Dict[str, Any]) -> Dict[str, Any]:
+    pid, kind, rid = args["project_id"], args.get("kind", "subjects"), args["ref_id"]
+    payload = {k: v for k, v in args.items() if k not in ("project_id", "kind", "ref_id")}
+    return format_tool_result(client.post(f"/projects/{pid}/references/{kind}/{rid}/image/generate", json_data=payload))
+
 
 @_safe_call
 def _t57_reference_describe(client: VrgdgApiClient, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -774,6 +830,8 @@ def _t50_upload_file(client: VrgdgApiClient, args: Dict[str, Any]) -> Dict[str, 
 # ==============================================================================
 # Complete Tool Registry
 # ==============================================================================
+
+_THUMBNAIL_ENGINES = ("overlay", "qwen_image_edit", "nano_banana", "api_image", "browser_flow", "browser_gpt", "browser_meta")
 
 ALL_TOOLS: Dict[str, ToolDefinition] = {
     "system_health": ToolDefinition(
@@ -1163,6 +1221,43 @@ ALL_TOOLS: Dict[str, ToolDefinition] = {
         },
         handler=_refmod_create,
     ),
+    "refpack_create": ToolDefinition(
+        name="refpack_create",
+        description=(
+            "Make a RefPack: one saved file holding everything a character, place or thing needs in named parts (face and body, "
+            "outfits, voice, motion, style...). Runs as a GPU job (use job_wait). Saved RefMods are copied unchanged; new pictures, "
+            "videos and voice recordings are encoded. The result names it \"packs/<type>/<name>\" and carries prompt_guide, "
+            "which says how to write prompts for it. Pick it on a card with reference_upsert (source \"refmod\", refmod {name, "
+            "parts}). List saved packs with api_get_refpacks."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "The pack's name, for example Gabriel."},
+                "type": {
+                    "type": "string",
+                    "enum": ["character", "creature", "location", "outfit", "style", "object", "prop", "vehicle", "motion", "voice"],
+                    "description": "What the pack is. It needs at least one part of the matching role.",
+                },
+                "parts": {
+                    "type": "array",
+                    "description": (
+                        "Each: {role: identity|outfit|location|style|object|motion|voice, label, description, default (on when "
+                        "added to a card; a second outfit, a voice and a motion start off), sources: [{refmod: name} | {image: path} | {video: path, pose: true to save a motion clip "
+                        "of a real person as a stick-figure pose video} | {audio: path, start, seconds} | {pack: name, "
+                        "part: id}]}."
+                    ),
+                    "items": {"type": "object"},
+                },
+                "description": {"type": "string", "description": "Who or what this is."},
+                "prompt_notes": {"type": "string", "description": "Advice for whoever writes prompts with this pack."},
+                "quality": {"type": "string", "enum": ["maximum", "high", "balanced", "compact", "draft"], "description": "For new pictures. Default balanced."},
+                "overwrite": {"type": "boolean", "description": "Replace a pack of the same name."},
+            },
+            "required": ["name", "type", "parts"],
+        },
+        handler=_refpack_create,
+    ),
     "audio_stems_split": ToolDefinition(
         name="audio_stems_split",
         description=(
@@ -1185,7 +1280,7 @@ ALL_TOOLS: Dict[str, ToolDefinition] = {
     ),
     "story_generate": ToolDefinition(
         name="story_generate",
-        description="Generate story concepts, story arc, or scene beat notes with LLM (T25).",
+        description="Generate a story arc, brief, or beats from available context (T25). Reference images and location mappings are optional. Use existing locations when supplied; otherwise invent story settings, then call reference_extract_locations to create their cards.",
         input_schema={
             "type": "object",
             "properties": {
@@ -1224,7 +1319,8 @@ ALL_TOOLS: Dict[str, ToolDefinition] = {
         name="reference_upsert",
         description=(
             "Add or update a reference subject or location (T28). Keys you do not send keep their saved value. To render with a saved "
-            'RefMod, send source "refmod" and refmod {name, strength} with a name from api_get_refmods.'
+            'RefMod, send source "refmod" and refmod {name, strength} with a name from api_get_refmods. A RefPack from '
+            'api_get_refpacks is bound the same way, and refmod.parts lists the part ids the card uses.'
         ),
         input_schema={
             "type": "object",
@@ -1237,7 +1333,9 @@ ALL_TOOLS: Dict[str, ToolDefinition] = {
                     "description": (
                         'Card fields: name, description, reference_type (subjects: character, prop, vehicle, creature, outfit...), trigger_phrase, '
                         'image {path}, and source "refmod" with refmod {"name": "vehicle/C8_Corvette", "strength": 1} (a name from api_get_refmods, '
-                        'strength 0 to 1) to bind a saved RefMod. source "image" takes the RefMod off. An unknown RefMod name is an error.'
+                        'strength 0 to 1) to bind a saved RefMod. For a RefPack use refmod {"name": "packs/character/Gabriel", '
+                        '"parts": ["face", "coat"]}; without parts the pack\'s defaults are used. source "image" takes the RefMod off. '
+                        'An unknown RefMod name is an error.'
                     ),
                 },
             },
@@ -1305,7 +1403,7 @@ ALL_TOOLS: Dict[str, ToolDefinition] = {
     ),
     "image_generate": ToolDefinition(
         name="image_generate",
-        description="Submit an image generation job for a scene or batch (T33).",
+        description="Submit an image generation job for a scene or batch (T33). mode krea2 uses Reference Builder settings and two Krea-only passes; krea2_2pass uses scene Krea settings. For reference cards use reference_image_generate.",
         input_schema={
             "type": "object",
             "properties": {
@@ -1432,7 +1530,11 @@ ALL_TOOLS: Dict[str, ToolDefinition] = {
     ),
     "stitch_final": ToolDefinition(
         name="stitch_final",
-        description="Stitch rendered scene videos into FINAL_VIDEO.mp4 (T41).",
+        description=(
+            "Stitch rendered scene videos into FINAL_VIDEO.mp4 (T41). A full stitch puts the project's intro video and "
+            "thumbnail in front when they are switched on (thumbnail_get). `params` may hold scene_ids, audio, audio_path, "
+            "overlays, output_prefix and intro (false leaves the intro video and thumbnail out)."
+        ),
         input_schema={
             "type": "object",
             "properties": {
@@ -1597,6 +1699,28 @@ ALL_TOOLS: Dict[str, ToolDefinition] = {
         },
         handler=_t67_timeline_note_delete,
     ),
+    "reference_image_generate": ToolDefinition(
+        name="reference_image_generate",
+        description=(
+            "Generate and save an image on a Reference Builder subject or location card with Krea 2 only, "
+            "using its two-pass generation and refinement workflow. Uses saved reference_krea2_settings; "
+            "settings overrides apply to this run. Supply prompt or use the card's description. "
+            "Returns a GPU job; use job_wait. Existing image files are preserved. No Z-image enhancer."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string"},
+                "kind": {"type": "string", "enum": ["subjects", "locations"], "default": "subjects"},
+                "ref_id": {"type": "string", "description": "Saved reference card ID from references_get."},
+                "prompt": {"type": "string", "description": "Image prompt; defaults to the card's saved description."},
+                "settings": {"type": "object", "description": "Krea overrides: krea_unet_name, krea_clip_name, krea_vae_name, first_pass_width/height, width/height (final), seed and seed_mode. No Z-image models are used."},
+                "timeout_seconds": {"type": "number", "minimum": 1, "default": 600},
+            },
+            "required": ["project_id", "ref_id"],
+        },
+        handler=_reference_image_generate,
+    ),
     "reference_describe": ToolDefinition(
         name="reference_describe",
         description=(
@@ -1618,8 +1742,8 @@ ALL_TOOLS: Dict[str, ToolDefinition] = {
     "reference_extract_locations": ToolDefinition(
         name="reference_extract_locations",
         description=(
-            "Ask the project's LLM for 18-22 filming locations from the lyrics and style notes, like LM Extract, and "
-            "add them to the Reference Builder (T58). Needs scenes with lyrics. Runs as a job (use job_wait)."
+            "Extract the saved Storyboard story's named places into location cards, or scout lyrics and scene notes when no story exists. "
+            "Add them to the Reference Builder (T58), preserving existing cards and images. No reference images or mappings required. Runs as a job (use job_wait)."
         ),
         input_schema={
             "type": "object",
@@ -1661,7 +1785,7 @@ ALL_TOOLS: Dict[str, ToolDefinition] = {
     ),
     "llm_active": ToolDefinition(
         name="llm_active",
-        description="Show which LLM the API will use (T60). For LM Studio this is the model currently loaded; the API never loads or switches models.",
+        description="Show which LLM the API will use (T60). For LM Studio this is the model currently loaded; for Gemma Local, model (text) and vision_model (image steps). The API never loads or switches models.",
         input_schema={"type": "object", "properties": {"project_id": {"type": "string"}}},
         handler=_t60_llm_active,
     ),
@@ -1868,6 +1992,113 @@ ALL_TOOLS: Dict[str, ToolDefinition] = {
         },
         handler=_t50_upload_file,
     ),
+    "thumbnail_get": ToolDefinition(
+        name="thumbnail_get",
+        description=(
+            "Read a project's thumbnail and video intro settings, the engines with what each one needs, and the pictures "
+            "in its thumbnail folder."
+        ),
+        input_schema={"type": "object", "properties": {"project_id": {"type": "string"}}, "required": ["project_id"]},
+        handler=_thumbnail_get,
+    ),
+    "thumbnail_update": ToolDefinition(
+        name="thumbnail_update",
+        description=(
+            "Change thumbnail settings. `enabled` makes the thumbnail the first frame of a full stitch. `video_intro_path` "
+            "puts your own video in front of the final video (empty switches it off)."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string"},
+                "enabled": {"type": "boolean"},
+                "image_path": {"type": "string", "description": "A picture in the project's thumbnail folder"},
+                "video_intro_path": {"type": "string"},
+                "video_intro_enabled": {"type": "boolean"},
+                "engine": {"type": "string", "enum": list(_THUMBNAIL_ENGINES)},
+                "title": {"type": "string"},
+                "style_notes": {"type": "string"},
+                "prompt": {"type": "string"},
+                "overlay": {"type": "object", "description": "color, position and strength (0 to 100)"},
+                "api_image": {"type": "object", "description": "model: the API image model, empty for the default"},
+                "if_match_revision": {"type": "integer"},
+            },
+            "required": ["project_id"],
+        },
+        handler=_thumbnail_update,
+    ),
+    "thumbnail_set_picture": ToolDefinition(
+        name="thumbnail_set_picture",
+        description="Use your own picture as the thumbnail (source_path or base64 image_data). It switches the thumbnail on.",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string"},
+                "source_path": {"type": "string"},
+                "image_data": {"type": "string"},
+                "if_match_revision": {"type": "integer"},
+            },
+            "required": ["project_id"],
+        },
+        handler=_thumbnail_set_picture,
+    ),
+    "thumbnail_frame": ToolDefinition(
+        name="thumbnail_frame",
+        description=(
+            "Choose the frame the thumbnail is made from: scene_id with seconds into that scene, or time on the timeline. "
+            "A scene without a video gives its image."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string"},
+                "scene_id": {"type": "string", "description": SCENE_ID_HINT},
+                "seconds": {"type": "number"},
+                "time": {"type": "number"},
+                "if_match_revision": {"type": "integer"},
+            },
+            "required": ["project_id"],
+        },
+        handler=_thumbnail_frame,
+    ),
+    "thumbnail_prompt": ToolDefinition(
+        name="thumbnail_prompt",
+        description="Have the loaded LLM write the thumbnail prompt from the chosen frame. Returns a job: call job_wait.",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string"},
+                "engine": {"type": "string", "enum": list(_THUMBNAIL_ENGINES)},
+                "title": {"type": "string"},
+                "style_notes": {"type": "string"},
+                "temperature": {"type": "number"},
+            },
+            "required": ["project_id"],
+        },
+        handler=_thumbnail_prompt,
+    ),
+    "thumbnail_generate": ToolDefinition(
+        name="thumbnail_generate",
+        description=(
+            "Make the thumbnail from the chosen frame and select it. Returns a job: call job_wait. Every engine but "
+            "overlay needs a prompt. Afterwards call thumbnail_update with enabled true to use it in the final video."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string"},
+                "engine": {"type": "string", "enum": list(_THUMBNAIL_ENGINES)},
+                "title": {"type": "string"},
+                "style_notes": {"type": "string"},
+                "prompt": {"type": "string"},
+                "overlay": {"type": "object"},
+                "api_image": {"type": "object"},
+                "timeout_seconds": {"type": "number"},
+            },
+            "required": ["project_id"],
+        },
+        handler=_thumbnail_generate,
+    ),
 }
 
 
@@ -1882,7 +2113,7 @@ ALL_TOOLS.update(build_endpoint_tools(ALL_TOOLS))
 _READ_ONLY_TOOLS = (
     "system_health", "list_modes", "list_models", "project_list", "project_get", "project_summary", "project_get_settings",
     "minimax_settings_schema", "scene_list", "scene_get", "references_get", "llm_active", "job_get", "job_wait",
-    "asset_view", "asset_download_url", "timeline_notes_list",
+    "asset_view", "asset_download_url", "timeline_notes_list", "thumbnail_get",
 )
 _DESTRUCTIVE_TOOLS = (
     "project_delete", "scene_delete", "scenes_bulk_edit", "scene_split_merge_move_resize", "job_cancel",

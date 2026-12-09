@@ -3,9 +3,10 @@ import os
 import uuid
 import warnings
 
-import safetensors.torch
 import torch
+from kornia.contrib import TinyViT
 from segment_anything import SamPredictor, sam_model_registry
+from segment_anything.modeling import MaskDecoder, PromptEncoder, Sam, TwoWayTransformer
 
 from comfy_extras.nodes_custom_sampler import Noise_RandomNoise
 from collections import namedtuple
@@ -15,6 +16,7 @@ from PIL import ImageOps, Image
 import nodes
 from server import PromptServer
 import comfy
+import comfy.controlnet
 import impact.wildcards as wildcards
 import math
 import cv2
@@ -34,7 +36,8 @@ import importlib
 
 is_sam2_available = importlib.util.find_spec("sam2")
 sam2_requirements_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "requirements-sam2.txt")
-sam2_unavailable_message = f"\n----------------------------------------------------------------------------\n[Impact Pack] The SAM2 functionality is unavailable because the `facebook/sam2` dependency is not installed.\n\nInstallation command:\n{sys.executable} -m pip install -r \"{sam2_requirements_path}\"\n----------------------------------------------------------------------------\n"
+sam2_install_command = f'{sys.executable} -m pip install -r "{sam2_requirements_path}"'
+sam2_unavailable_message = f"\n----------------------------------------------------------------------------\n[Impact Pack] The SAM2 functionality is unavailable because the `facebook/sam2` dependency is not installed.\n\nInstallation command:\n{sam2_install_command}\n----------------------------------------------------------------------------\n"
 if is_sam2_available:
     from sam2.sam2_image_predictor import SAM2ImagePredictor
     from sam2.build_sam import build_sam2, build_sam2_video_predictor
@@ -99,7 +102,7 @@ def erosion_mask(mask, grow_mask_by):
 
     device = comfy.model_management.get_torch_device()
     mask = mask.clone().to(device)
-    mask2 = torch.nn.functional.interpolate(mask.reshape((-1, 1, mask.shape[-2], mask.shape[-1])), size=(w, h), mode="bilinear").to(device)
+    mask2 = torch.nn.functional.interpolate(mask.reshape((-1, 1, mask.shape[-2], mask.shape[-1])), size=(h, w), mode="bilinear").to(device)
     if grow_mask_by == 0:
         mask_erosion = mask2
     else:
@@ -108,7 +111,7 @@ def erosion_mask(mask, grow_mask_by):
 
         mask_erosion = torch.clamp(torch.nn.functional.conv2d(mask2.round(), kernel_tensor, padding=padding), 0, 1)
 
-    return mask_erosion[:, :, :w, :h].round().cpu()
+    return mask_erosion[:, :, :h, :w].round().cpu()
 
 
 # CREDIT: https://github.com/BlenderNeko/ComfyUI_Noise/blob/afb14757216257b12268c91845eac248727a55e2/nodes.py#L68
@@ -619,13 +622,20 @@ def sam_predict(predictor, points, plabs, bbox, threshold):
     return total_masks
 
 
-def load_sam(model_kind, model_path):
-    if not model_path.lower().endswith('.safetensors'):
-        return sam_model_registry[model_kind](checkpoint=model_path)
+def build_mobile_sam():
+    # MobileSAM is SAM with a TinyViT image encoder, which segment_anything does not build
+    return Sam(image_encoder=TinyViT.from_config("5m", img_size=1024, mobile_sam=True),
+               prompt_encoder=PromptEncoder(embed_dim=256, image_embedding_size=(64, 64), input_image_size=(1024, 1024), mask_in_chans=16),
+               mask_decoder=MaskDecoder(num_multimask_outputs=3, transformer=TwoWayTransformer(depth=2, embedding_dim=256, mlp_dim=2048, num_heads=8),
+                                        transformer_dim=256, iou_head_depth=3, iou_head_hidden_dim=256))
 
-    # segment_anything opens a checkpoint with torch.load, which cannot read safetensors
-    sam = sam_model_registry[model_kind]()
-    sam.load_state_dict(safetensors.torch.load_file(model_path))
+
+def load_sam(model_kind, model_path):
+    sd = comfy.utils.load_torch_file(model_path, safe_load=True)
+
+    # a MobileSAM file is told by its encoder, whatever its name
+    sam = build_mobile_sam() if 'image_encoder.patch_embed.seq.0.c.weight' in sd else sam_model_registry[model_kind]()
+    sam.load_state_dict(sd)
     return sam
 
 
@@ -1090,8 +1100,8 @@ def segs_scale_match(segs, target_shape):
         x1, y1, x2, y2 = seg.crop_region
         bx1, by1, bx2, by2 = seg.bbox
 
-        crop_region = int(x1*rw), int(y1*rw), int(x2*rh), int(y2*rh)
-        bbox = int(bx1*rw), int(by1*rw), int(bx2*rh), int(by2*rh)
+        crop_region = int(x1*rw), int(y1*rh), int(x2*rw), int(y2*rh)
+        bbox = int(bx1*rw), int(by1*rh), int(bx2*rw), int(by2*rh)
         new_w = crop_region[2] - crop_region[0]
         new_h = crop_region[3] - crop_region[1]
 
@@ -1822,7 +1832,7 @@ class TwoSamplersForMaskUpscaler:
                                                                        upscale_factor, vae,
                                                                        use_tile=self.use_tiled_vae,
                                                                        save_temp_prefix=save_temp_prefix,
-                                                                       hook=self.hook_mask, tile_size=self.tile_size)
+                                                                       hook=self.hook_base, tile_size=self.tile_size)
 
         return self.do_samples(step_info, base_sampler, mask_sampler, sample_schedule, mask, upscaled_latent)
 
@@ -1852,7 +1862,7 @@ class TwoSamplersForMaskUpscaler:
                                                                              w, h, vae,
                                                                              use_tile=self.use_tiled_vae,
                                                                              save_temp_prefix=save_temp_prefix,
-                                                                             hook=self.hook_mask,
+                                                                             hook=self.hook_base,
                                                                              tile_size=self.tile_size)
 
         return self.do_samples(step_info, base_sampler, mask_sampler, sample_schedule, mask, upscaled_latent)
@@ -2034,6 +2044,7 @@ class IPAdapterWrapper:
         self.weight_v2 = weight_v2
         self.image = reference_image
         self.neg_image = neg_image
+        self.control_image = None
         self.combine_embeds = combine_embeds
 
     def doit_ipadapter(self, model):
@@ -2123,9 +2134,35 @@ class ControlNetWrapper:
             return model, []
 
 
+def keep_control_inside_mask(control, crop_mask):
+    get_control, control_merge = control.get_control, control.control_merge
+    latent_size = []
+
+    def placed(x):
+        if x.ndim >= 4:
+            m = torch.nn.functional.interpolate(crop_mask[None].to(x), size=x.shape[-2:], mode="bilinear")
+            return m.reshape(1, 1, *[1] * (x.ndim - 4), *x.shape[-2:])
+        # a transformer model gets one output for each patch of the latent, row by row
+        for patch in (2, 1, 4):
+            rows, columns = math.ceil(latent_size[0] / patch), math.ceil(latent_size[1] / patch)
+            if rows * columns == x.shape[1]:
+                return torch.nn.functional.interpolate(crop_mask[None].to(x), size=(rows, columns), mode="bilinear").reshape(1, -1, 1)
+        raise ValueError(f"[Impact Pack] attn_mask cannot be placed on the output of this ControlNet: {tuple(x.shape)} for a latent of {tuple(latent_size)}")
+
+    def get_control_of_latent(x_noisy, *args, **kwargs):
+        latent_size[:] = x_noisy.shape[-2:]
+        return get_control(x_noisy, *args, **kwargs)
+
+    def masked_merge(outputs, control_prev, output_dtype):
+        outputs = {key: [None if x is None else x * placed(x) for x in values] for key, values in outputs.items()}
+        return control_merge(outputs, control_prev, output_dtype)
+
+    control.get_control, control.control_merge = get_control_of_latent, masked_merge
+
+
 class ControlNetAdvancedWrapper:
     def __init__(self, control_net, strength, start_percent, end_percent, preprocessor, prev_control_net=None,
-                 original_size=None, crop_region=None, control_image=None, vae=None):
+                 original_size=None, crop_region=None, control_image=None, vae=None, attn_mask=None):
         self.control_net = control_net
         self.strength = strength
         self.preprocessor = preprocessor
@@ -2133,6 +2170,13 @@ class ControlNetAdvancedWrapper:
         self.start_percent = start_percent
         self.end_percent = end_percent
         self.vae = vae
+
+        if attn_mask is None:
+            self.attn_mask = None
+        else:
+            attn_mask = torch.nn.functional.interpolate(utils.make_3d_mask(attn_mask).unsqueeze(1).float(), size=tuple(original_size), mode="bilinear")
+            x1, y1, x2, y2 = crop_region
+            self.attn_mask = attn_mask[:, 0, y1:y2, x1:x2]
 
         if original_size is not None and crop_region is not None and control_image is not None:
             self.control_image = utils.tensor_resize(control_image, original_size[1], original_size[0])
@@ -2163,11 +2207,14 @@ class ControlNetAdvancedWrapper:
         cnet_image_list.extend(prev_cnet_images)
         cnet_image_list.append(cnet_image)
 
+        earlier = {id(c[1].get('control')) for c in positive + negative}
+
         if use_acn:
             if "ACN_AdvancedControlNetApply" in nodes.NODE_CLASS_MAPPINGS:
                 acn = nodes.NODE_CLASS_MAPPINGS['ACN_AdvancedControlNetApply']()
                 positive, negative, _ = acn.apply_controlnet(positive=positive, negative=negative, control_net=self.control_net, image=cnet_image,
-                                                             strength=self.strength, start_percent=self.start_percent, end_percent=self.end_percent)
+                                                             strength=self.strength, start_percent=self.start_percent, end_percent=self.end_percent,
+                                                             mask_optional=self.attn_mask)
             else:
                 utils.try_install_custom_node('https://github.com/Kosinkadink/ComfyUI-Advanced-ControlNet',
                                               "To use 'ControlNetAdvancedWrapper' for AnimateDiff, 'ComfyUI-Advanced-ControlNet' extension is required.")
@@ -2184,6 +2231,11 @@ class ControlNetAdvancedWrapper:
                     raise Exception("[Impact Pack] ERROR: The ComfyUI version is outdated. VAE cannot be used in ApplyControlNet.")
             else:
                 positive, negative = nodes.ControlNetApplyAdvanced().apply_controlnet(positive, negative, self.control_net, cnet_image, self.strength, self.start_percent, self.end_percent)
+
+            if self.attn_mask is not None:
+                for control in {id(c[1]['control']): c[1]['control'] for c in positive + negative if 'control' in c[1]}.values():
+                    if id(control) not in earlier:
+                        keep_control_inside_mask(control, self.attn_mask[:1])
 
         return positive, negative, cnet_image_list
 
@@ -2226,6 +2278,10 @@ class PixelTiledKSampleUpscaler:
     def tiled_ksample(self, latent, images):
         scale_method, model, vae, seed, steps, cfg, sampler_name, scheduler, positive, negative, denoise = self.params
         tile_width, tile_height, tiling_strategy = self.tile_params
+
+        if self.hook is not None:
+            model, seed, steps, cfg, sampler_name, scheduler, positive, negative, latent, denoise = \
+                self.hook.pre_ksample(model, seed, steps, cfg, sampler_name, scheduler, positive, negative, latent, denoise)
 
         if self.tile_cnet is not None:
             image_batch, image_w, image_h, _ = images.shape
@@ -2429,6 +2485,28 @@ def crop_condition_mask(mask, image, crop_region):
     cond_scale = (mask.shape[1] / image.shape[1], mask.shape[2] / image.shape[2])
     mask_region = [round(v * cond_scale[i % 2]) for i, v in enumerate(crop_region)]
     return utils.crop_ndarray3(mask, mask_region)
+
+
+def crop_control_hint(hint, image, crop_region):
+    # floor and ceil keep at least one pixel, so the 1x1 default mask of an inpaint ControlNet stays as it is
+    sy, sx = hint.shape[-2] / image.shape[1], hint.shape[-1] / image.shape[2]
+    x1, y1, x2, y2 = crop_region
+    return hint[..., math.floor(y1 * sy):math.ceil(y2 * sy), math.floor(x1 * sx):math.ceil(x2 * sx)]
+
+
+def crop_condition_control(control, image, crop_region, cropped):
+    # positive and negative share ControlNet objects; keeping them shared lets the sampler batch cond and uncond
+    if control not in cropped:
+        c = control.copy()
+        # the hint of ComfyUI's ControlNet and T2I-Adapter is a picture of the sampled area; Advanced-ControlNet's
+        # Reference keeps a latent of another picture there, and its ControlNet++ and SparseCtrl a wrapper
+        if isinstance(control, (comfy.controlnet.ControlNet, comfy.controlnet.T2IAdapter)) and isinstance(control.cond_hint_original, torch.Tensor):
+            c.cond_hint_original = crop_control_hint(control.cond_hint_original, image, crop_region)
+            c.extra_concat_orig = [crop_control_hint(x, image, crop_region) for x in control.extra_concat_orig]
+        if control.previous_controlnet is not None:
+            c.set_previous_controlnet(crop_condition_control(control.previous_controlnet, image, crop_region, cropped))
+        cropped[control] = c
+    return cropped[control]
 
 
 class SafeToGPU:

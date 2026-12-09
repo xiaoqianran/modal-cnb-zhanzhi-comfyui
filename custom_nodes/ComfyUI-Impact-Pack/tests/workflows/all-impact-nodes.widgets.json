@@ -1,5 +1,5 @@
 {
-  "frontend_version": "1.59.10",
+  "frontend_version": "1.59.15",
   "created_via": "Chrome node search and native workflow Export",
   "nodes": [
     {
@@ -4106,6 +4106,69 @@
           "value": "randomize"
         }
       ]
+    },
+    {
+      "id": "207",
+      "type": "CropRegionEqualMarginDetailerHookProvider",
+      "widgets": []
+    },
+    {
+      "id": "208",
+      "type": "CropRegionXYFactorDetailerHookProvider",
+      "widgets": [
+        {
+          "name": "crop_factor_x",
+          "value": 3
+        },
+        {
+          "name": "crop_factor_y",
+          "value": 3
+        }
+      ]
+    },
+    {
+      "id": "209",
+      "type": "SEGSRoundCornersDetailerHookProvider",
+      "widgets": [
+        {
+          "name": "radius",
+          "value": 16
+        }
+      ]
+    },
+    {
+      "id": "210",
+      "type": "CropRegionMultipleDetailerHookProvider",
+      "widgets": [
+        {
+          "name": "multiple",
+          "value": 64
+        }
+      ]
+    },
+    {
+      "id": "211",
+      "type": "ImpactSEGSApplyCropRegionHook",
+      "widgets": []
+    },
+    {
+      "id": "212",
+      "type": "SamplingSizeDetailerHookProvider",
+      "widgets": [
+        {
+          "name": "resolutions",
+          "value": "1024x1024\n1152x896\n896x1152\n1216x832\n832x1216\n1344x768\n768x1344\n1536x640\n640x1536"
+        },
+        {
+          "name": "preset",
+          "value": "Select a preset to fill in the resolutions"
+        }
+      ]
+    },
+    {
+      "id": "213",
+      "type": "ImpactIsNotEmptyMask",
+      "widgets": []
     }
   ]
 }

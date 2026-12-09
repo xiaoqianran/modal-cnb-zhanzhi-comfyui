@@ -65,6 +65,25 @@ class ImpactNotEmptySEGS(ImpactNode):
         return io.NodeOutput(segs[1] != [])
 
 
+class ImpactNotEmptyMask(ImpactNode):
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="ImpactIsNotEmptyMask",
+            display_name="MASK isn't Empty",
+            category="ImpactPack/Logic",
+            description="True when any pixel of the mask is not 0, false for a black mask. A mask batch is true when any of its masks has such a pixel.",
+            inputs=[
+                io.Mask.Input("mask"),
+            ],
+            outputs=[io.Boolean.Output()],
+        )
+
+    @classmethod
+    def execute(cls, mask):
+        return io.NodeOutput(bool(mask.any()))
+
+
 class ImpactConditionalBranch:
     @classmethod
     def INPUT_TYPES(cls):
@@ -788,7 +807,9 @@ class ImpactListBridge:
 
     FUNCTION = "doit"
 
-    DESCRIPTION = "When passing the list output through this node, it collects and organizes the data before forwarding it, which ensures that the previous stage's sub-workflow has been completed."
+    DESCRIPTION = "Deprecated. Passes the list on unchanged. ComfyUI runs each node for every item of a list before the next node starts, with or without this node."
+
+    DEPRECATED = True
 
     CATEGORY = "ImpactPack/Util"
     RETURN_TYPES = (any_typ, )

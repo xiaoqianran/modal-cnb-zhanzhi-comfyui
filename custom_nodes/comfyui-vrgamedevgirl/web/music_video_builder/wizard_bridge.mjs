@@ -1,3 +1,4 @@
+import { prepareBatchSingerTiming } from "./batch_singer_timing.mjs";
 import { organizeWizardVideoModels } from "./wizard_models_layout.mjs";
 import { storyboardGptPayload } from "../storyboard_builder/gpt_payload.mjs";
 
@@ -361,19 +362,19 @@ export function createWizardBridge({
     const failurePrefix = `storyboard:${videoMode}`;
     try {
       progress.set(`${options.failedIds?.length ? "Retrying failed Storyboard scenes" : `Starting Storyboard ${runnerName} All`}...\nScenes: ${targetScenes.length}\nUsing the same prompt writer as Storyboard Builder.`, 5);
+      const sceneSegments = targetScenes.map((scene, index) => segmentById.get(String(scene.id || ""))
+        || segments.find((item) => String(item.id || "") === String(scene.id || "")) || segments[index]);
+      const timingErrors = await prepareBatchSingerTiming(miniMaxProject ? sceneSegments.filter(Boolean) : [], ensureAutoTimedSingerCuesBeforePrompt, { progress });
       for (let index = 0; index < targetScenes.length; index += 1) {
         stoppedAt = index;
         const scene = targetScenes[index];
-        const segment = segmentById.get(String(scene.id || "")) || segments.find((item) => String(item.id || "") === String(scene.id || "")) || segments[index];
+        const segment = sceneSegments[index];
         const base = 8 + Math.round((index / Math.max(1, targetScenes.length)) * 84);
         const label = `Storyboard ${runnerName} All ${index + 1}/${targetScenes.length}: ${scene.label || `Scene ${scene.scene_number || index + 1}`}`;
         try {
           progress.set(`${label}\nCreating storyboard video prompt...`, base);
-          if (miniMaxProject && segment && !segment.no_character_present
-            && normalizeVideoType(segment.performance_mode || state.videoType) === "singing") {
-            const timed = await ensureAutoTimedSingerCuesBeforePrompt(segment);
-            if (timed === false) throw new Error(`${label}: Whisper timing did not complete; prompt generation was stopped.`);
-          }
+          const timingError = timingErrors.get(segment);
+          if (timingError) throw new Error(`${label}: ${String(timingError?.message || timingError)}`);
           const promptCueMap = segment && Array.isArray(segment.lyric_cue_map)
             ? normalizeLyricCueMapForSegment(segment, undefined, { preserveBlank: true })
             : [];
@@ -410,7 +411,8 @@ export function createWizardBridge({
           const promptStoryboardPayload = storyboardGptPayload(storyboardState, [sceneForPrompt]);
           const data = miniMaxProject
             ? await storyboardPromptPipeline()(sceneForPrompt, {
-              unloadAfter: index === targetScenes.length - 1,
+              skipAutoTiming: true,
+              unloadAfter: false,
               storyboardPayload: promptStoryboardPayload,
               progress,
               progressPercent: base,
@@ -488,6 +490,8 @@ export function createWizardBridge({
       showGemmaBatchFailures([...skipped, ...unfinishedSceneFailures(targetScenes.slice(stoppedAt), error)], {
         retryHandler: (items) => runWizardStoryboardGemmaAll({ failedIds: items.map((item) => item.segmentId) }),
       });
+    } finally {
+      await postJson("/vrgdg/music_builder/clear_memory_direct", {}, 120000).catch(error => console.warn("[VRGDG] Prompt batch memory cleanup failed:", error));
     }
   };
 
@@ -734,7 +738,7 @@ export function createWizardBridge({
           const settings = { performance: state.videoType, engine: state.projectVideoEngine, mode: state.videoModelMode, mini: cloneMiniMaxH3Settings(state.miniMaxH3Settings), ltx: cloneI2VVideoSettings(state.i2vVideoSettings), imageMode: state.imageModelMode,
             z: state.zimageSettings, flux: state.fluxKleinSettings, ernie: state.ernieImageSettings, krea: state.krea2TwoPassSettings, nb: state.nbImageSettings, flow: state.flowGptBrowserSettings,
             runner: Object.fromEntries([
-              "textGemmaRunner", "qwenModelFile", "qwenMmprojFile", "gemmaModelFile", "gemmaContextLimit", "gemmaOutputTokenLimit", "gemmaGpuLayers", "gemmaGpuDevice",
+              "textGemmaRunner", "qwenModelFile", "qwenMmprojFile", "gemmaModelFile", "gemmaVisionModelFile", "gemmaContextLimit", "gemmaOutputTokenLimit", "gemmaGpuLayers", "gemmaGpuDevice",
               "lmStudioBaseUrl", "lmStudioModel", "lmStudioContextLimit", "lmStudioOutputTokenLimit", "llmApiProvider", "llmApiModel",
               "ownServerUrl", "ownServerModel", "ownServerOutputTokenLimit", "ownServerTimeoutMinutes",
             ].map(key => [key, state[key]])) };

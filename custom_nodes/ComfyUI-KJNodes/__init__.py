@@ -17,7 +17,7 @@ from .nodes.nodes import (
     TimerNodeKJ, HunyuanVideoEncodeKeyframesToCond, LazySwitchKJ, LatentInpaintTTM,
     SimpleCalculatorKJ, GetTrackRange, AddNoiseToTrackPath, VAEDecodeLoopKJ,
     WanImageToVideoSVIPro, DeprecatedCompileNodeKJ, VisualizeSigmasKJ,
-    PreviewLatentNoiseMask, PlaySoundKJ,
+    PreviewLatentNoiseMask, PlaySoundKJ, LatentPatchGridRemoveKJ,
 )
 from .nodes.curve_nodes import (
     PlotCoordinates, SplineEditor, CreateShapeMaskOnPath, CreateShapeImageOnPath,
@@ -86,6 +86,7 @@ from .nodes.context_windows_visualizer import ContextWindowsVisualizerKJ
 from .nodes.ideogram4_nodes import Ideogram4PromptBuilderKJ
 from .nodes.flux3_nodes import Flux3PromptBuilderKJ, Flux3BoxReconcileKJ
 from .nodes.moss_image_nodes import MossImagePromptBuilderKJ
+from .nodes.ming_image_nodes import MingImagePromptBuilderKJ
 
 import logging
 
@@ -198,6 +199,7 @@ NODE_CONFIG = {
     "Flux3PromptBuilderKJ": {"class": Flux3PromptBuilderKJ, "name": "FLUX.3 Prompt Builder KJ"},
     "Flux3BoxReconcileKJ": {"class": Flux3BoxReconcileKJ, "name": "FLUX.3 Box Reconcile KJ"},
     "MossImagePromptBuilderKJ": {"class": MossImagePromptBuilderKJ, "name": "MOSS-Image Prompt Builder KJ"},
+    "MingImagePromptBuilderKJ": {"class": MingImagePromptBuilderKJ, "name": "Ming-Image Prompt Builder KJ"},
     "HDRPreviewKJ": {"class": HDRPreviewKJ, "name": "HDR Preview KJ"},
     "ModelPreviewOverrideKJ": {"class": ModelPreviewOverrideKJ, "name": "Model Preview Override KJ"},
     "GetPreviewOverrideFramesKJ": {"class": GetPreviewOverrideFramesKJ, "name": "Get Preview Override Frames KJ"},
@@ -317,6 +319,7 @@ NODE_CONFIG = {
     "EndRecordCUDAMemoryHistory": {"class": EndRecordCUDAMemoryHistory, "name": "End Recording CUDAMemory History"},
     "VisualizeCUDAMemoryHistory": {"class": VisualizeCUDAMemoryHistory, "name": "Visualize CUDAMemory History"},
     "PreviewLatentNoiseMask": {"class": PreviewLatentNoiseMask, "name": "Preview Latent Noise Mask"},
+    "LatentPatchGridRemoveKJ": {"class": LatentPatchGridRemoveKJ, "name": "Latent Patch Grid Remove KJ"},
     "ModelMemoryUseReportPatch": {"class": ModelMemoryUseReportPatch, "name": "Model Memory Use Report Patch"},
     "ModelMemoryUsageFactorOverride": {"class": ModelMemoryUsageFactorOverride, "name": "Model Memory Usage Factor Override"},
     "WanChunkFeedForward": {"class": WanChunkFeedForward, "name": "Wan ChunkFeedForward"},

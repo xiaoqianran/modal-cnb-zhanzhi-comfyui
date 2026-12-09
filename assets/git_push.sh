@@ -30,25 +30,47 @@ log_info "初步清理与备份完成。"
 # =============================================================================
 
 
-# 新增：检查暂存区是否有超过200MB的文件（修复版）
-echo "检查是否有超过200MB的大文件..."
-MAX_SIZE=$((200 * 1024 * 1024))  # 200MB的字节数
-
-# 使用更稳健的方式处理文件路径（避免特殊字符问题）
-while read -r mode sha size file; do
-    if [ "$size" -gt "$MAX_SIZE" ]; then
-        # 计算文件大小（MB）
-        size_mb=$((size / 1024 / 1024))
-        echo "错误：发现超过200MB的文件，禁止提交："
-        echo "  $file ($size_mb MB)"
-        exit 1
-    fi
-done < <(git ls-files --stage)
-
 # 原有Git操作步骤保持不变
 git config gc.auto 256
 git gc --auto
 cd /workspace
+
+# ------------------------------------------------------------------------------
+# 修复 ①：把 git_backup 挡在索引之外
+# 本脚本会把所有 .gitignore 改名，过滤规则只能写进 .git/info/exclude
+# （这个文件脚本不会碰），否则节点 .git 里的几百 MB pack 会被 add 进来。
+# ------------------------------------------------------------------------------
+grep -qx 'git_backup/' .git/info/exclude 2>/dev/null || echo 'git_backup/' >> .git/info/exclude
+
 git add .
-git commit -m "同步更新"
-git push
+
+# ------------------------------------------------------------------------------
+# 修复 ②：提交前体积检查
+# 原版 from `git ls-files --stage` 读第三个字段当 size，那是 stage 号（恒为 0），
+# 且该命令根本不输出文件大小，等于从未生效；另外检查必须在 git add 之后
+# 才能看到本次新增的内容。远端单文件上限 256MiB，此处留 8MiB 余量按 248MiB 拦。
+# ------------------------------------------------------------------------------
+echo "检查暂存区是否有超过 248MiB 的文件..."
+MAX_SIZE=$((248 * 1024 * 1024))
+
+OVER=$(git diff --cached --name-only --diff-filter=ACMR -z | while IFS= read -r -d '' f; do
+    sz=$(git cat-file -s ":$f" 2>/dev/null || echo 0)
+    [ "$sz" -gt "$MAX_SIZE" ] && printf '%s\t%s\n' "$sz" "$f"
+done)
+if [ -n "$OVER" ]; then
+    echo "错误：发现超过 248MiB 的文件，远端会拒绝推送："
+    printf '%s\n' "$OVER" | awk -F'\t' '{printf "  %.0f MB  %s\n", $1/1048576, $2}'
+    exit 1
+fi
+
+# ------------------------------------------------------------------------------
+# 修复 ③：commit 无内容时如实说明；commit / push 失败必须中断，
+# 不能让脚本静默走完并输出 Everything up-to-date 假装成功。
+# ------------------------------------------------------------------------------
+if git diff --cached --quiet; then
+    log_info "没有需要提交的变更，跳过 commit。"
+else
+    git commit -m "同步更新" || { echo "错误：git commit 失败，终止。"; exit 1; }
+fi
+
+git push || { echo "错误：git push 失败，请检查上方输出。"; exit 1; }

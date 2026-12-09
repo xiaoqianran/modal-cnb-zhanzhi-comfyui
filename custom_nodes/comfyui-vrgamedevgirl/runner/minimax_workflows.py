@@ -13,12 +13,13 @@ from ..minimax.tile_plan import HIDDEN_ADVANCED_SETTINGS, PLAN_OUTPUT_NAMES, nor
 
 from .paths import _bool_payload, _first_payload_value, _float_payload, _int_payload
 from .models import _NONE_LORA, _clean_lora_name, _model_choice_exists, _require_model_choice
-from .api_graph import _api_node_id_by_class, _compat_node_inputs, _get_comfy_node_mappings, _load_api_template, _set_api_input
+from .api_graph import _api_node_id_by_class, _compat_node_inputs, _fall_back_from_unavailable_rtx_vsr, _get_comfy_node_mappings, _load_api_template, _set_api_input
 from .minimax_inputs import _MINIMAX_H3_ASPECT_RATIOS, _minimax_h3_2pass_api_template_path, _minimax_h3_3pass_api_template_path, _minimax_h3_api_template_path, _minimax_h3_built_in_audio_api_template_path, _minimax_h3_image_paths, _minimax_h3_output_location, _minimax_h3_video_references, _patch_minimax_h3_image_to_video_node, _probe_media_duration_seconds, _trim_minimax_h3_audio_context
-from .minimax_patches import _minimax_h3_cooldown_frames, _minimax_h3_effective_warmup_frames, _minimax_h3_is_latent_mode, _minimax_h3_latent_continuation_mode, _patch_minimax_h3_advanced_settings, _patch_minimax_h3_fast_decode, _patch_minimax_h3_latent_continuation, _patch_minimax_h3_loras, _patch_minimax_h3_memory_efficient_sage_attention, _patch_minimax_h3_optional_model_paths, _patch_minimax_h3_save_latent, _patch_minimax_h3_te_speed, _patch_minimax_h3_turbo, _require_minimax_h3_memory_efficient_sage_attention
+from .minimax_patches import _validate_minimax_h3_dmad_lora, _minimax_h3_cooldown_frames, _minimax_h3_effective_warmup_frames, _minimax_h3_is_latent_mode, _minimax_h3_latent_continuation_mode, _patch_minimax_h3_advanced_settings, _patch_minimax_h3_fast_decode, _patch_minimax_h3_latent_continuation, _patch_minimax_h3_loras, _patch_minimax_h3_memory_efficient_sage_attention, _patch_minimax_h3_optional_model_paths, _patch_minimax_h3_save_latent, _patch_minimax_h3_sigma_shift, _patch_minimax_h3_te_speed, _patch_minimax_h3_turbo, _require_minimax_h3_memory_efficient_sage_attention
 
 
 def _build_minimax_h3_api_prompt(payload):
+    _validate_minimax_h3_dmad_lora(payload)
     if _bool_payload(payload, "use_memory_efficient_sage_attention", False):
         _require_minimax_h3_memory_efficient_sage_attention()
     raw_audio_mode = str(payload.get("audio_mode") or payload.get("audioMode") or "input_audio").strip().lower().replace("-", "_").replace(" ", "_")
@@ -214,6 +215,15 @@ def _build_minimax_h3_api_prompt(payload):
         model_ref = _patch_minimax_h3_te_speed(prompt, prompt[scheduler_id]["inputs"]["model"], payload, "9210")
         for node_id in (scheduler_id, guider_id):
             _set_api_input(prompt, node_id, "model", list(model_ref))
+    # Sigma shift goes last on the model path, so the scheduler and guider read the shifted model.
+    scheduler_id = _api_node_id_by_class(prompt, "BasicScheduler", fallback="124")
+    guider_id = _api_node_id_by_class(prompt, "BasicGuider", fallback="126")
+    model_ref, sigma_shift = _patch_minimax_h3_sigma_shift(
+        prompt, prompt[scheduler_id]["inputs"]["model"], payload, "pass1", "9401",
+    )
+    if sigma_shift:
+        for node_id in (scheduler_id, guider_id):
+            _set_api_input(prompt, node_id, "model", list(model_ref))
     if _bool_payload(payload, "use_fast_vae_decode", False):
         _patch_minimax_h3_fast_decode(prompt)
     if turbo_settings["enabled"]:
@@ -265,6 +275,7 @@ def _build_minimax_h3_api_prompt(payload):
         "turbo_settings": turbo_settings,
         "memory_efficient_sage_attention": memory_efficient_sage_attention,
         "optional_patch_nodes": optional_patch_nodes,
+        "sigma_shift": sigma_shift,
     }
 
 
@@ -341,6 +352,7 @@ def _build_minimax_h3_2pass_api_prompt(payload):
     This intentionally has its own adapter instead of reusing the one-pass
     node IDs or mutating the existing MiniMax template path.
     """
+    _validate_minimax_h3_dmad_lora(payload)
     video_mode = (
         str(payload.get("video_mode") or payload.get("mode") or "reference_to_video")
         .strip().lower().replace("-", "_").replace(" ", "_")
@@ -541,7 +553,9 @@ def _build_minimax_h3_2pass_api_prompt(payload):
         for item in raw_loras[:lora_count]:
             if not isinstance(item, dict):
                 continue
-            name = _clean_lora_name(item.get("name") or item.get("lora_name") or item.get("loraName") or _NONE_LORA)
+            # Validate the requested name before any cleanup can turn a
+            # missing selection into [none] and silently omit it.
+            name = str(item.get("name") or item.get("lora_name") or item.get("loraName") or _NONE_LORA).strip()
             if not name or name == _NONE_LORA:
                 continue
             if not _model_choice_exists("loras", name):
@@ -609,6 +623,9 @@ def _build_minimax_h3_2pass_api_prompt(payload):
         ))
         model_refs[target] = branch[target]
     pass1_model, pass2_model = model_refs["pass1"], model_refs["pass2"]
+    # Sigma shift goes last on each pass's model path, so its scheduler and guider read the shifted model.
+    pass1_model, pass1_sigma = _patch_minimax_h3_sigma_shift(prompt, pass1_model, payload, "pass1", "9401")
+    pass2_model, pass2_sigma = _patch_minimax_h3_sigma_shift(prompt, pass2_model, payload, "pass2", "9402")
 
     for node_id in ("124", "126"):
         _set_api_input(prompt, node_id, "model", list(pass1_model))
@@ -637,11 +654,20 @@ def _build_minimax_h3_2pass_api_prompt(payload):
         from .minimax_refmod import apply_refmod_pipeline
 
         refmod_summary = apply_refmod_pipeline(prompt, payload)
+    # Long clips refine their second pass in windows. Every other patch has already been applied, so the rewrite only
+    # swaps the whole-clip upscale and sampler. The payload must ask for it, so direct callers keep the normal graph.
+    chunked_pass2 = None
+    if str(payload.get("pass2_chunking") or "off").strip().lower() == "auto":
+        from .minimax_chunked_pass2 import apply_chunked_pass2
+
+        chunked_pass2 = apply_chunked_pass2(prompt, payload, timing)
+    _fall_back_from_unavailable_rtx_vsr(prompt)
     return {
         "workflow_path": workflow_path,
         "output_folder": output_folder,
         "prompt": prompt,
         "refmod": refmod_summary,
+        "chunked_pass2": chunked_pass2,
         "latent_continuation_settings": latent_continuation_settings,
         "save_latent_settings": save_latent_settings,
         "used_seed": seed,
@@ -659,6 +685,7 @@ def _build_minimax_h3_2pass_api_prompt(payload):
             "te_speed_enabled": any(item["te_speed"] for item in pass_acceleration.values()),
             "pass_acceleration": pass_acceleration,
             "extra_loras": applied_extra_loras,
+            "sigma_shift": {"pass1": pass1_sigma, "pass2": pass2_sigma},
             "feedforward_enabled": any(item["feedforward"] for item in pass_acceleration.values()),
             "block_sparse_attention_enabled": any(item["block_sparse_attention"] for item in pass_acceleration.values()),
             "optional_patch_nodes": optional_patch_nodes,
@@ -714,6 +741,8 @@ def _build_minimax_h3_advanced_2pass_api_prompt(payload):
     base_payload.setdefault("pass2_sampler_name", "sa_solver")
     base_payload.setdefault("pass2_scheduler", "simple")
     base_payload["_skip_latent_patches"] = True
+    # Advanced replaces the whole second pass with its own tiled one, so the windowed second pass has nothing to swap.
+    base_payload["pass2_chunking"] = "off"
     result = _build_minimax_h3_2pass_api_prompt(base_payload)
     prompt = result["prompt"]
 
@@ -1064,6 +1093,7 @@ def _build_minimax_h3_3pass_api_prompt(payload):
         _use_minimax_h3_native_audio(prompt)
     latent_continuation_settings = _patch_minimax_h3_latent_continuation(prompt, payload)
     save_latent_settings = _patch_minimax_h3_save_latent(prompt, payload, timing)
+    _fall_back_from_unavailable_rtx_vsr(prompt)
     return {
         "workflow_path": workflow_path,
         "output_folder": output_folder,

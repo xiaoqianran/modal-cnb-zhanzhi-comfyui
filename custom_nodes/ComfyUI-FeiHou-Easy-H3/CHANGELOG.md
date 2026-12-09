@@ -1,5 +1,36 @@
 # Changelog
 
+## v1.9
+
+- New node **FeiHou Easy H3 Setup Lite** (`FeiHouEasyH3SetupLite`): a Setup for person replacement / motion transfer with a tela-style prompt box. It takes media from Media or Media Bridge through `h3_media`, keeps the 制作包分镜 input (a shot md drives prompt, length and aspect per block), and has no RefMod input. Outputs: `model`, `h3_context`.
+  - Under the prompt box, every connected `<Picture N>` is a tag: orange 未填 / green 已填. A click opens a card for the person's look (type, hair, clothes …) or the picture's environment (place, time, light …), with quick picks; a picture can be marked as the background. Videos and audio tags insert their tag at the cursor. Tags show one row by default; "+N 展开" opens the rest, and more tags take room from the prompt box instead of lengthening the node.
+  - Tools: 模板 (built-in person-replacement / motion-transfer templates and your own saved ones), 反向 (negative prompt, used only when cfg > 1), 自动补齐, 预览.
+  - 自动补齐: a one-line prompt such as `把 <Video 1> 里的人换成 <Picture 1> 里的人` is filled into H3's six sections by fixed rules with the look and environment cards (no LLM call). A prompt that is already six-section is sent unchanged. With the Motion Segment's 参考视频原声 set to 不送入模型 the filled prompt names no `<Audio 1>`.
+  - Defaults: reference mode, 720P, 自动时长对齐 = 自动.
+- The negative prompt rides on `h3_context`: Motion Segment's single pass and the 1st Sample Enhancer (when its own negative is empty) use it when cfg > 1. Other Setups leave it empty.
+- Motion Segment: 上下文窗口 without a shot md now samples reference video 1 as one whole block with context windows (it fell back to 帧窗口 before). A run split by 每段上限 continues in the same film on the next queue.
+- Setup / Setup Lite: 自动时长对齐 has a new choice 自动: align to Video 1 when a reference video is connected, else use 秒数.
+- 分镜提示词: loading or refreshing an md shows its `@aspect` and the first block's `@range` length on Setup / Setup Lite right away.
+- Preset resolutions now set the canvas's short side, as tela does: the long side follows the aspect ratio, rounded to a multiple of 32. 720P 9:16 is 736×1312 (was 736×1280), 16:9 is 1312×736; 480P → 480, 540P → 544, 1080P → 1088 short side. Custom sizes are unchanged.
+- Shot md `@relay`: a block written `@relay` opens on the previous block's latent tail instead of its decoded frames. The previous block renders 17 frames past its end and drops them; the next block opens on 22 frames of that latent held clean (picture and sound), and the held sound is released over the first audio steps. Blocks joined by `@relay` are sampled whole (no `@segment` / `@split`), at most 15 s each: split a longer stretch into several `@relay` blocks. In two-pass runs the next block continues from the 1st-pass latent. `@relay` on the first block, or a missing tail, starts the block afresh with a warning.
+- Skill zip `feihou-h3-motion-ultra-1.1.0.zip` updated (documents `@relay`).
+
+## v1.8
+
+- Ported back from the RH edition:
+  - Loader: a MiniMax Music3 audio encoder picked as the text encoder now stops at load time with a clear message (H3 needs the Qwen3-VL-32B encoder, width 5120; Music3 gives 32768), instead of failing after a long Setup encode. Renamed encoder files still work.
+  - Face Refine: workflows and API calls saved with the old canvas sizes `512` / `768` pass ComfyUI's input check again. The refine step's diagnostics no longer fail when the context has no `clip_name`.
+  - Semantic Bridge: the error for a wrong conditioning shape now names the shape it received and where it came from, and says to use a compatible H3 text encoder or turn the bridge off.
+
+## v1.7
+
+- H3动作迁移预处理: 原片脸部模糊 now also works for H3 原生 blocks (no Remake). A block without `@mode swap` blurs the face of reference video 1 before it is encoded as `<Video 1>` when that block writes `@face_blur 1–5` / `auto`, so the original look and expressions carry over less while motion and framing stay. Blocks that do not write `@face_blur` run unblurred as before (the node's own level is still the Remake default), and `@blur_people` works the same way. The node previews the blur for such a block and says so in its summary.
+
+## v1.6
+
+- 媒体桥接 / Setup: a video with no audio track (VHS gives an empty or unreadable waveform, as on some cloud platforms) now loads as "no soundtrack" instead of crashing Setup when it trims the reference video (`'NoneType' object is not subscriptable`). `_plain_audio` returns no audio for an empty, missing or unreadable waveform, and `_trim_reference_video` drops any audio that is not a real waveform.
+- English workflows: Two-Stage Sampling v8, Long-Video Auto Replacement v2 and Long-Video One-Click Automation v3 (English), plus the `skills` folder with the FeiHou skill zips.
+
 ## v1.5
 
 - 制作包分镜加载器: shots now run like 分镜提示词. The native 生成后操作 (increment / decrement / randomize / fixed, shown as 生成顺序控制) is replaced by 生成方式: 顺序生成 (default) / 手动设置, and 分镜序号 becomes a text field.

@@ -95,8 +95,11 @@ The new **continuity mode** determines how a task follows the previous segment. 
 | **Shot (`shot`)** | Generates independently, without inheriting motion or audio context from the previous segment | New shots, scene changes, and deliberate cuts |
 | **Context (`context`)** | Uses the tail of the previous result's audio/video latent to continue motion and sound | Continuous action, long takes, and ongoing audio |
 | **Drift Control Context (`context_drift`)** | In the first pass, applies Drift-Control to the copied video prefix: a denoise mask recalculated for each sampling step allows more change away from the seam and tapers to a fixed boundary. This limits visual drift while carrying motion forward; audio transitions softly. The second pass uses the standard high-resolution anchor without Drift-Control. | Change a subject or appearance while retaining the previous motion |
+| **Context Window (`context_window`)** | Generates and saves the starting segment and its window subsegments as one batch, using each task's own prompt and references | Continue a shot across several prompts in a MiniMax H3 MultiTrack Project |
 
 The first segment starts in Shot mode. Set subsequent segments individually or select multiple tasks to change them together. For example, “Shot → Context → Context → Shot” creates three connected segments followed by a new shot. This setting affects **generation**, rather than adding a crossfade during assembly. Context does not guarantee seamless continuity across arbitrary scene or prompt changes.
+
+To create a Context Window group, select consecutive tasks and choose **Context Window**. The first selected task starts the group, and all selected tasks except the last must have the same duration. The editor labels a group as `1`, `1-2`, `1-3`, and the project runs it as segment `1`. If you split a saved group and queue a later segment, the project tells you which segment to regenerate from. Context Window supports Single and Dual sampling and requires a ComfyUI build with `MiniMaxH3ContextWindows`.
 
 #### 2. MultiTrack Project: Encoding, Sampling, and Segment Loops
 
@@ -108,7 +111,7 @@ Read task and load media on demand → Encode prompts and reference conditioning
     → Save segment and context → Process next task → Output project name
 ```
 
-Each segment uses its own prompts, references, and continuity mode. With Context enabled, the first pass uses the previous segment's context at the corresponding resolution; the second pass uses its final high-resolution result to preserve the join. Each segment is saved before the next one runs. You can choose a starting segment and count, or save a first-pass preview and resume the second pass later. See [MultiTrack Project details](#multitrack-project) for settings, upscaler dependencies, and the context implementation's source and adaptations.
+Each task uses its own prompts, references, and continuity mode. With Context enabled, the first pass uses the previous segment's context at the corresponding resolution and the second pass uses its final high-resolution result to preserve the join. The project saves each generated segment or window group before moving on. You can choose a starting segment and count, or save a first-pass preview and resume the second pass later. See [MultiTrack Project details](#multitrack-project) for settings, upscaler dependencies, and the context implementation's source and adaptations.
 
 #### 3. MultiTrack Project Video Combine: Preview, Select, and Export
 
@@ -168,7 +171,7 @@ If an older workflow connects directly to the editor's media outputs, insert `Mu
 
 #### v1.3.x Task and Audio Settings
 
-- **Task track:** Adds Shot / Context / Character Swap Context continuity modes. Select multiple task segments to change their task mode, continuity mode, and reference image size together.
+- **Task track** supports Shot, Context, Drift Control Context, and Context Window. Select multiple task segments to change their task mode, continuity mode, and reference image size together.
 - **Lock audio:** In MultiTrack Project, the input audio constrains visual generation, and the delivered video uses the original task audio instead of regenerating it. This differs from using audio only as a reference.
 - **Reuse audio:** Share the same reference audio across tasks without copying it under every segment. Up to 15 seconds are used, without truncating it to a shorter task duration.
 
@@ -253,12 +256,14 @@ For example, download `minimax_h3_latent_upscaler_3d_fp16.safetensors` from the 
 
 #### Context Implementation: Source and Adaptations
 
-Context conditioning is based on [NikoDemon80 / ComfyUI-H3-Motion-Context](https://github.com/NikoDemon80/ComfyUI-H3-Motion-Context), adapted inside Easy Media for project loops and dual sampling. The current hard-continuity implementation requires native H3 audio/video keyframe support in ComfyUI (0.34.0+). Check ComfyUI compatibility when upgrading.
+Context conditioning is based on [NikoDemon80 / ComfyUI-H3-Motion-Context](https://github.com/NikoDemon80/ComfyUI-H3-Motion-Context), adapted for project loops and dual sampling. It requires native H3 audio/video keyframe support (ComfyUI 0.34.0+) and checks their placement on first use.
 
 In addition to attaching the previous segment's context conditioning, the project pipeline applies these adaptations:
 
-- **First-pass hard continuity:** Preserves native audio/video keyframes and existing multimedia references, while copying the previous segment's audio/video tail into the current starting latent. Separate video and audio masks lock and gradually release the copied region, allowing new content to emerge around the join.
-- **Separate low- and high-resolution context:** In dual sampling, the first pass inherits the previous segment's first-pass context. After upscaling, the second pass copies the previous final high-resolution video tail into the current high-resolution latent, rather than merely enlarging the low-resolution join. Context second-pass sampling freezes the current audio to retain continuity established in the first pass.
+- **Automatic masked hold:** MultiTrack Project holds the full audio/video prefix (normally 22 frames) in the first-pass latent for newly sampled 24 fps `context` video segments in Single or Dual mode. It preserves later guides and skips masked hold on segments with a locked audio or video track. In standalone graphs, use `masked_hold` on the Motion Context Hard node.
+- **Automatic Geiru audio handoff** applies to eligible 24 fps `context` video segments in Single or Dual mode. The project uses the existing 34 extra sampling frames, typically 22 for the repeated prefix and 12 for the trimmed tail. The next masked segment can carry the audio from that trimmed tail past the picture cut and release it over up to 12 audio latent steps. Segments with locked media skip the handoff. If the preceding segment has no saved tail audio, the join uses ordinary continuity.
+- **Keyframe-based continuity:** The alternate first-pass video path uses native audio/video keyframes and hard-locks the last five video frames of the repeated prefix. Audio can still be generated wherever the task allows it. Audio-only projects use separate release masks over the copied video and audio prefixes.
+- **Separate low- and high-resolution context:** In dual sampling, the first pass uses the previous first-pass context. After upscaling, the video path applies the previous segment's five-frame high-resolution boundary anchor and freezes the current first-pass audio.
 - **Context-specific second-pass sigmas:** Built-in presets provide `sigmas_2nd_context = 0.50, 0.30, 0.14, 0.06, 0.0` for second passes with previous-segment context. Explicit custom second-pass sampler or sigma inputs prevent this substitution.
 - **Synchronized trimming and clean continuation sources:** By default, the project takes the previous segment's last 22 frames as context and reserves 34 extra generation frames to satisfy H3's temporal grid. After decoding, it removes the repeated prefix and excess tail, retaining the task's required frame count. It then re-encodes context from the actual delivered audio/video range so subsequent segments do not inherit discarded tail frames.
 - **Memory-bounded high-resolution context:** Before the next segment starts, the high-resolution continuation latent is reduced to the 22-frame video/audio tail, detached from the full sampling result, and moved to CPU. Project artifacts store the same context-only high-resolution payload after second-pass completion. The complete low-resolution first-pass latent remains saved so a `1st pass only` run can resume its second pass later; runtime context handoffs use a separate trimmed copy.

@@ -191,6 +191,17 @@ the recovery step of an SDE sampler use it.
 A core node converted to the V3 schema runs in `execute`, and the method it had before
 may be gone. Run it after updating ComfyUI.
 
+## Schedule hooks of the tiled upscaler
+
+```bash
+IMPACT_COMFY_ROOT=/path/to/ComfyUI python -m pytest tests/test_tiled_upscaler_schedule_hooks.py -v
+```
+
+Iterative Upscale of three iterations with `PixelTiledKSampleUpscaler` and with `PixelKSampleUpscaler`: the steps, cfg and
+denoise that the sampler gets in each iteration follow the denoise, cfg and steps schedule hooks, also two of them
+combined. Without a hook the tiled upscaler samples every iteration with the values as set. The upscale is replaced by a
+stand-in that keeps the size, and the sampling by recorders.
+
 ## Sampler clones
 
 ```bash
@@ -231,6 +242,28 @@ detector off again when the detection fails.
 
 `python -m pytest tests/test_concat_conditionings.py -v`, with the same variable, runs
 `ConcatConditionings` with one conditioning and with more.
+
+## Preview window of a Detailer
+
+```bash
+IMPACT_COMFY_ROOT=/path/to/ComfyUI python -m pytest tests/test_detailer_preview_window.py -v
+```
+
+The option `Impact: Preview in a window` is a property of the node in the workflow. The
+prompt handler gives it to the node of the prompt, also for a node in one or two
+subgraphs, and leaves a prompt without a workflow as it is. While such a node samples,
+its preview is sent with a display ID that no node has; any other node, and a page that
+cannot place a preview by its node, get the preview of ComfyUI.
+With a test server that can sample,
+`IMPACT_E2E_BASE_URL=http://127.0.0.1:18188 IMPACT_E2E_CHECKPOINT=<an SD1.5 checkpoint> python -m pytest tests/test_e2e_detailer_preview_window.py`
+presses the button in Chrome and clicks Run, with canvas nodes and with Vue nodes: the
+node shows no preview and keeps its height and its wildcard box, and the window gets one
+preview for each step. It drags the window, exports and reloads the workflow, runs two
+Detailers with a window each, selects a window and its node together, and runs a
+Detailer inside a subgraph. It then runs every Detailer node of the pack once without
+the option and once with it. `FaceDetailer` and `FaceDetailerPipe` need the Impact
+Subpack on the server and `IMPACT_E2E_FACE_DETECTOR`, the name of a face detector such as
+`bbox/face_yolov8m.pt`.
 
 ## Chrome UI E2E
 

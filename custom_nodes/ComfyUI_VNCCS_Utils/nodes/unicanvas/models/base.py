@@ -14,7 +14,7 @@ from ..debug import _latent_debug, _uc_log
 from ..imaging import _decode_data_url, _pil_to_image_tensor
 from ..latents import _encode_source_latent, _prepare_masked_generation_latent, _unwrap_latent_samples
 from ..loras import LoraRequirement, _apply_lora_requirements, _apply_lora_stack, _clone_model_clip
-from ..masking import _make_edit_outpaint_reference_rgb, _sample_transparent_outpaint_rgb
+from ..masking import _make_edit_outpaint_reference_rgb, _make_gradient_denoise_mask, _make_gradient_paste_mask, _sample_transparent_outpaint_rgb
 from ..sampling import _sample_generation_latent_default
 from .capabilities import MediaKind, ModelCapabilities, ModelRole
 
@@ -53,6 +53,7 @@ class UniCanvasModelModule:
 
     # The draw path; None selects draw_pipeline.ImageDrawPipeline.
     draw_pipeline_class: ClassVar[type | None] = None
+    sequential_images: ClassVar[bool] = False
     # Settings keys the family stashes during a draw, dropped before the VAE decode.
     sampling_scratch_keys: ClassVar[tuple[str, ...]] = ()
     decode_tile_size: ClassVar[int] = 512
@@ -133,8 +134,10 @@ class UniCanvasModelModule:
         self.validate_conditioning(positive, negative, ctx.settings)
         return positive, negative
 
-    def on_mask_prepared(self, ctx: DrawContext) -> None:
-        """React to the prepared denoise mask (``ctx.mask`` may be None after an empty mask)."""
+    def prepare_masks(self, ctx: DrawContext, mask_image: Image.Image, original_mask: Image.Image) -> tuple[Image.Image, Image.Image]:
+        """Prepare the sampling and paste masks from the aligned and original inputs."""
+        denoise_mask, expanded_area = _make_gradient_denoise_mask(mask_image, ctx.request.coherence_edge_size, ctx.draw_id)
+        return denoise_mask, _make_gradient_paste_mask(expanded_area, ctx.request.mask_blur, ctx.draw_id)
 
     def on_masked_mode_dropped(self, ctx: DrawContext) -> None:
         """An empty inpaint/outpaint mask turned the draw into img2img: release mask-only resources."""

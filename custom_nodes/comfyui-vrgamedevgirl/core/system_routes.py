@@ -1,8 +1,9 @@
 """System routes for the Video Builder: host resource readings and memory cleanup, the update button, and
-allowlisted installs of the custom nodes the builder depends on."""
+allowlisted installs of the custom nodes and model files (the DMAD LoRAs) the builder depends on."""
 
 import asyncio
 import csv
+import http.client
 import importlib.util
 import io
 import itertools
@@ -10,15 +11,21 @@ import json
 import logging
 import math
 import os
+import ssl
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import folder_paths
 import psutil
 from aiohttp import web
 from server import PromptServer
+
+from . import hf_token, model_downloads
+from .comfy_features import MINIMAX_H3_LATENT_UPSCALER_SINCE, comfyui_version, has_built_in, nvidia_vsr_available, version_text
 
 
 _lock = asyncio.Lock()
@@ -161,7 +168,7 @@ async def clear_memory(request):
         task.add_done_callback(_cleanup_reports.discard)
     return web.json_response(result, status=202 if result["ok"] else 409)
 
-UPDATE_BRANCH = "Beta2.0"
+UPDATE_BRANCH = "main"
 _NODE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _RELEASE_NOTES_FILE = "update_notes.json"
 
@@ -423,12 +430,23 @@ _CUSTOM_NODES_DIR = Path(_NODE_DIR).parent
 VIDEO_BUILDER_CUSTOM_NODES = {
     "videohelpersuite": {"install": "comfyui-videohelpersuite", "folders": ("ComfyUI-VideoHelperSuite", "comfyui-videohelpersuite")},
     "kjnodes": {"install": "comfyui-kjnodes", "folders": ("ComfyUI-KJNodes", "comfyui-kjnodes")},
+    "euler_flow_matching": {"install": "erosdiffusion-eulerflowmatchingdiscretescheduler", "folders": ("erosdiffusion-eulerflowmatchingdiscretescheduler", "ComfyUI-EulerDiscreteScheduler", "ComfyUI-EulerFlowMatchingDiscreteScheduler")},
     "gguf": {"install": "ComfyUI-GGUF", "folders": ("ComfyUI-GGUF",)},
     "ltxvideo": {"install": "ComfyUI-LTXVideo", "folders": ("ComfyUI-LTXVideo",)},
     "te_speed_minimax_h3": {"install": "https://github.com/HELPMEEADICE/TE-Speed-MiniMaxH3-OSS.git", "folders": ("TE-Speed-MiniMaxH3-OSS",)},
     "mmh3_ultimate_upscale": {"install": "Comfyui-MMH3-UltimateUpscale", "folders": ("Comfyui-MMH3-UltimateUpscale",)},
-    "minimax_h3_audio_t8": {"install": "https://github.com/T8mars/comfyui-minimax-h3-audio-T8.git", "folders": ("comfyui-minimax-h3-audio-T8",)},
-    "minimax_h3_latent_upscaler": {"install": "https://github.com/LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler.git", "folders": ("Comfyui_Minimax_h3_latent_Upscaler",)},
+    "minimax_h3_audio_t8": {"install": "https://github.com/T8mars/comfyui-minimax-h3-audio-T8.git", "folders": ("minimax-h3-audio-t8", "comfyui-minimax-h3-audio-T8")},
+    # ComfyUI 0.44.0 and newer has this upscaler built in, so the pack is only needed on older ComfyUI ("built_in_since").
+    "minimax_h3_latent_upscaler": {"install": "https://github.com/LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler.git", "folders": ("Comfyui_Minimax_h3_latent_Upscaler",),
+                                   "built_in_since": MINIMAX_H3_LATENT_UPSCALER_SINCE},
+    "minimax_h3_mod": {"install": "ComfyUI-MiniMaxH3Mod", "folders": ("ComfyUI-MiniMaxH3Mod", "comfyui-minimaxh3mod")},
+    "controlnet_aux": {"install": "comfyui_controlnet_aux", "folders": ("comfyui_controlnet_aux",)},
+    # The BExplains clone instructions use their own folder names, so those count as installed too.
+    "bexplains_refpacks": {"install": "bexplains-refpacks", "folders": ("ComfyUI-RefPacks", "bexplains-refpacks", "BExplains_RefPacks")},
+    "bexplains_h3_refpacks": {"install": "bexplains-h3-refpacks", "folders": ("ComfyUI-MiniMax-H3-RefPacks", "bexplains-h3-refpacks", "BExplains_H3_RefPacks")},
+    # A Python library, not a custom node: it is installed with pip from NVIDIA's index (plain PyPI only has a stub that fails
+    # to build), and needs no ComfyUI-Manager. "is_installed" tells whether it imports.
+    "nvidia_vfx": {"pip": "nvidia-vfx", "index_url": "https://pypi.nvidia.com", "is_installed": nvidia_vsr_available},
 }
 
 
@@ -436,9 +454,16 @@ def _installed_node_path(item):
     return next((_CUSTOM_NODES_DIR / name for name in item["folders"] if (_CUSTOM_NODES_DIR / name).is_dir()), None)
 
 
+def _built_in(item):
+    """True when the running ComfyUI already has what this custom node pack provides."""
+    return bool(item.get("built_in_since")) and has_built_in(item["built_in_since"])
+
+
 def _node_status(item_id, item):
+    if item.get("pip"):
+        return {"id": item_id, "folder": "", "installed": bool(item["is_installed"]()), "path": "", "source": "pip", "install": item["pip"]}
     path = _installed_node_path(item)
-    return {
+    status = {
         "id": item_id,
         "folder": path.name if path else item["folders"][0],
         "installed": path is not None,
@@ -446,35 +471,62 @@ def _node_status(item_id, item):
         "source": "github" if item["install"].startswith("https://") else "registry",
         "install": item["install"],
     }
+    if item.get("built_in_since"):
+        status["built_in"] = _built_in(item)
+        status["built_in_since"] = version_text(item["built_in_since"])
+    return status
 
 
 def _manager_available():
     return importlib.util.find_spec("cm_cli") is not None
 
 
-def _run_cm_cli(*args, timeout=1800):
-    command = [sys.executable, "-m", "cm_cli", *args]
+def _run_command(command, tool, timeout=1800):
     env = {**os.environ, "COMFYUI_PATH": folder_paths.base_path, "PYTHONIOENCODING": "utf-8"}
     try:
         result = subprocess.run(command, cwd=folder_paths.base_path, env=env, stdin=subprocess.DEVNULL, capture_output=True,
                                 text=True, errors="replace", timeout=timeout, check=False)
     except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(f"ComfyUI-Manager timed out: {subprocess.list2cmdline(command)}") from exc
+        raise RuntimeError(f"{tool} timed out: {subprocess.list2cmdline(command)}") from exc
     output = "\n".join(part.strip() for part in (result.stdout, result.stderr) if part.strip())
     if result.returncode != 0:
         raise RuntimeError(f"{subprocess.list2cmdline(command)} failed:\n{output[-2000:] or 'No output.'}")
     return output
 
 
+def _run_cm_cli(*args, timeout=1800):
+    return _run_command([sys.executable, "-m", "cm_cli", *args], "ComfyUI-Manager", timeout)
+
+
+def _run_pip_install(item, timeout=3600):
+    """Install an allowlisted library into ComfyUI's Python. Wheels only: a source download is the stub PyPI has for nvidia-vfx."""
+    command = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "--no-input", "--only-binary", item["pip"], item["pip"]]
+    if item.get("index_url"):
+        command += ["--extra-index-url", item["index_url"]]
+    return _run_command(command, "pip", timeout)
+
+
 def _install(ids):
-    if not _manager_available():
+    requested = [(item_id, VIDEO_BUILDER_CUSTOM_NODES[item_id]) for item_id in ids if item_id in VIDEO_BUILDER_CUSTOM_NODES]
+    if requested and not _manager_available() and any(not item.get("pip") for _, item in requested):
         raise RuntimeError("ComfyUI-Manager is not installed in ComfyUI's Python. Start ComfyUI with --enable-manager "
                            "or run pip install -r manager_requirements.txt from the ComfyUI folder, then try again.")
-    requested = [(item_id, VIDEO_BUILDER_CUSTOM_NODES[item_id]) for item_id in ids if item_id in VIDEO_BUILDER_CUSTOM_NODES]
     if not requested:
         raise RuntimeError("No recognized Video Builder custom nodes were selected.")
     results = []
     for item_id, item in requested:
+        if item.get("pip"):
+            if item["is_installed"]():
+                results.append({"id": item_id, "folder": "", "action": "already installed", "output": ""})
+                continue
+            output = _run_pip_install(item)
+            if not item["is_installed"]():
+                raise RuntimeError(f"pip finished, but {item['pip']} still does not import:\n{output[-2000:]}")
+            results.append({"id": item_id, "folder": "", "action": "installed", "output": output[-1200:]})
+            continue
+        if _built_in(item):
+            results.append({"id": item_id, "folder": item["folders"][0], "action": "built into ComfyUI", "output": ""})
+            continue
         path = _installed_node_path(item)
         if path:
             output = _run_cm_cli("post-install", str(path))
@@ -492,6 +544,7 @@ def _collect_custom_nodes_status():
         "ok": True,
         "custom_nodes_dir": str(_CUSTOM_NODES_DIR),
         "manager_available": _manager_available(),
+        "comfyui_version": version_text(comfyui_version()),
         "nodes": [_node_status(item_id, item) for item_id, item in VIDEO_BUILDER_CUSTOM_NODES.items()],
     }
 
@@ -512,6 +565,132 @@ async def custom_nodes_install(request):
         return web.json_response({"ok": True, "results": result, "restart_required": True})
     except Exception as exc:
         return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+def _model_ids(payload):
+    ids = payload.get("ids", []) if isinstance(payload, dict) else []
+    if not isinstance(ids, list):
+        raise ValueError("ids must be a list.")
+    return [str(item) for item in ids]
+
+
+@PromptServer.instance.routes.get("/vrgdg/video_builder/models/status")
+async def models_status(request):
+    """Allowlisted downloadable models (the Models dialog's DMAD Models tab): installed or not, and download progress."""
+    data = await asyncio.to_thread(model_downloads.model_status)
+    return web.json_response({"ok": True, "models": data, "hf_token_saved": await asyncio.to_thread(hf_token.is_saved)})
+
+
+@PromptServer.instance.routes.post("/vrgdg/video_builder/models/install")
+async def models_install(request):
+    """Start downloading allowlisted models into ComfyUI's model folders. Poll ``models/status`` for progress."""
+    try:
+        started = await asyncio.to_thread(model_downloads.start_install, _model_ids(await request.json()))
+        data = await asyncio.to_thread(model_downloads.model_status)
+        return web.json_response({"ok": True, "started": started, "models": data, "hf_token_saved": await asyncio.to_thread(hf_token.is_saved)})
+    except Exception as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+
+@PromptServer.instance.routes.post("/vrgdg/video_builder/models/cancel")
+async def models_cancel(request):
+    """Stop running model downloads."""
+    try:
+        cancelled = await asyncio.to_thread(model_downloads.cancel_install, _model_ids(await request.json()))
+        return web.json_response({"ok": True, "cancelled": cancelled})
+    except Exception as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+
+@PromptServer.instance.routes.post("/vrgdg/video_builder/models/hf_token")
+async def models_hf_token_save(request):
+    """Save the Hugging Face token the installer downloads with (``api_key``; an empty string clears it). No reply carries the token."""
+    try:
+        payload = await request.json()
+        if not isinstance(payload, dict) or not isinstance(payload.get("api_key"), str):
+            raise ValueError("api_key is required; use an empty string to clear it.")
+        configured = await asyncio.to_thread(hf_token.save_token, payload["api_key"])
+        return web.json_response({"ok": True, "configured": configured})
+    except Exception as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+
+@PromptServer.instance.routes.post("/vrgdg/video_builder/models/hf_token/test")
+async def models_hf_token_test(request):
+    """Ask Hugging Face whose token this is: the one in ``api_key`` when it is sent, else the saved one."""
+    try:
+        try:
+            payload = await request.json()
+        except ValueError:
+            payload = {}
+        sent = payload.get("api_key") if isinstance(payload, dict) else ""
+        user = await asyncio.to_thread(hf_token.verify, sent if isinstance(sent, str) else "")
+        return web.json_response({"ok": True, "connected": True, "user": user})
+    except Exception as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+
+# -- restart ComfyUI -------------------------------------------------------------------------------------------------------
+
+# ComfyUI-Manager restarts ComfyUI with a route of its own: the v2 address of its newer versions, then the older one.
+_MANAGER_REBOOT_PATHS = ("/v2/manager/reboot", "/manager/reboot")
+
+
+def _manager_reboot_route(routes):
+    """(path, method) of ComfyUI-Manager's reboot route among the server's aiohttp `routes`, or None when it is not installed."""
+    methods = {}
+    for route in routes:
+        path = getattr(getattr(route, "resource", None), "canonical", "")
+        if path in _MANAGER_REBOOT_PATHS:
+            methods.setdefault(path, set()).add(str(route.method).upper())
+    for path in _MANAGER_REBOOT_PATHS:
+        if path in methods:
+            return path, "POST" if methods[path] & {"POST", "*"} else "GET"
+    return None
+
+
+def _own_base(scheme, sockname, port):
+    """The address this ComfyUI answers on for a request made from its own machine: the address the browser's connection came in on."""
+    host = str(sockname[0]) if sockname else "127.0.0.1"
+    if ":" in host:
+        host = f"[{host}]"
+    return f"{scheme}://{host}:{sockname[1] if sockname else port}"
+
+
+def _call_reboot(url, method, secure):
+    """Ask ComfyUI-Manager at `url` to restart ComfyUI. It restarts the process from inside this very request, so a connection that closes
+    without an answer means it worked. Gives (ok, error text).
+
+    The POST has no body on purpose: urllib adds a form Content-Type to a POST that has one, even an empty one, and ComfyUI-Manager answers
+    400 to that (its guard against cross-site form posts). With no body it sends no Content-Type."""
+    request = urllib.request.Request(url, method=method)
+    context = ssl._create_unverified_context() if secure else None
+    try:
+        urllib.request.urlopen(request, timeout=10, context=context).close()
+    except urllib.error.HTTPError as exc:
+        if exc.code == 403:
+            return False, "ComfyUI-Manager refused to restart ComfyUI. Its security level has to be normal or lower for that. Restart ComfyUI by hand."
+        return False, f"ComfyUI-Manager answered {exc.code} when it was asked to restart ComfyUI."
+    except (OSError, http.client.HTTPException):
+        pass
+    return True, ""
+
+
+@PromptServer.instance.routes.post("/vrgdg/video_builder/comfyui/restart")
+async def comfyui_restart(request):
+    """Restart ComfyUI through ComfyUI-Manager (the Video Builder's Restart ComfyUI button). The restart usually cuts this answer short, so the
+    front end treats a dropped connection as done and waits for ComfyUI to answer again."""
+    target = _manager_reboot_route(PromptServer.instance.app.router.routes())
+    if target is None:
+        return web.json_response({"ok": False, "error": "ComfyUI-Manager is not installed in this ComfyUI, so it cannot restart itself. Close ComfyUI and start it again."}, status=501)
+    path, method = target
+    sockname = request.transport.get_extra_info("sockname") if request.transport else None
+    url = _own_base(request.scheme, sockname, PromptServer.instance.port) + path
+    _log.warning("[VRGDG Restart] Restarting ComfyUI at the Video Builder's request (ComfyUI-Manager %s %s).", method, path)
+    ok, error = await asyncio.to_thread(_call_reboot, url, method, request.scheme == "https")
+    if not ok:
+        return web.json_response({"ok": False, "error": error}, status=502)
+    return web.json_response({"ok": True, "status": "restarting"}, status=202)
+
 
 NODE_CLASS_MAPPINGS = {}
 NODE_DISPLAY_NAME_MAPPINGS = {}

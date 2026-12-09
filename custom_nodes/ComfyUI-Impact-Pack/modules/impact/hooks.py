@@ -1,11 +1,12 @@
 import copy
+import cv2
+import numpy as np
 import torch
 import nodes
 from impact import utils
 from . import segs_nodes
 from thirdparty import noise_nodes
 from server import PromptServer
-import asyncio
 import folder_paths
 import os
 from comfy_extras import nodes_custom_sampler
@@ -342,6 +343,51 @@ class CoreMLHook(DetailerHook):
         return self.w, self.h
 
 
+class CropRegionEqualMarginHook(DetailerHook):
+    def post_crop_region(self, w, h, item_bbox, crop_region):
+        return utils.equal_margin_crop_region(w, h, item_bbox, crop_region)
+
+
+class CropRegionXYFactorDetailerHook(DetailerHook):
+    def __init__(self, crop_factor_x, crop_factor_y):
+        super().__init__()
+        self.crop_factor_x = crop_factor_x
+        self.crop_factor_y = crop_factor_y
+
+    def post_crop_region(self, w, h, item_bbox, crop_region):
+        x1, _, x2, _ = utils.make_crop_region(w, h, item_bbox, self.crop_factor_x)
+        _, y1, _, y2 = utils.make_crop_region(w, h, item_bbox, self.crop_factor_y)
+        return [x1, y1, x2, y2]
+
+
+class CropRegionMultipleHook(DetailerHook):
+    def __init__(self, multiple):
+        super().__init__()
+        self.multiple = multiple
+
+    def post_crop_region(self, w, h, item_bbox, crop_region):
+        return utils.crop_region_to_multiple(w, h, crop_region, self.multiple)
+
+
+class SamplingSizeHook(DetailerHook):
+    def __init__(self, resolutions):
+        super().__init__()
+        self.resolutions = resolutions
+
+    def nearest_resolution(self, w, h):
+        def stretch(size):
+            return max(size[0] * h, size[1] * w) / min(size[0] * h, size[1] * w)
+
+        return min(self.resolutions, key=stretch)
+
+    def post_crop_region(self, w, h, item_bbox, crop_region):
+        width, height = self.nearest_resolution(crop_region[2] - crop_region[0], crop_region[3] - crop_region[1])
+        return utils.crop_region_to_ratio(w, h, item_bbox, crop_region, width / height)
+
+    def touch_scaled_size(self, w, h):
+        return self.nearest_resolution(w, h)
+
+
 class InjectNoiseHook(PixelKSampleHook):
     def __init__(self, source, seed, start_strength, end_strength):
         super().__init__()
@@ -356,22 +402,14 @@ class InjectNoiseHook(PixelKSampleHook):
         size = samples['samples'].shape
         seed = cur_step + self.seed + cur_step
 
-        if "BNK_NoisyLatentImage" in nodes.NODE_CLASS_MAPPINGS and "BNK_InjectNoise" in nodes.NODE_CLASS_MAPPINGS:
-            NoisyLatentImage = nodes.NODE_CLASS_MAPPINGS["BNK_NoisyLatentImage"]
-            InjectNoise = nodes.NODE_CLASS_MAPPINGS["BNK_InjectNoise"]
-        else:
-            utils.try_install_custom_node('https://github.com/BlenderNeko/ComfyUI_Noise',
-                                          "To use 'NoiseInjectionHookProvider', 'ComfyUI Noise' extension is required.")
-            raise Exception("'BNK_NoisyLatentImage', 'BNK_InjectNoise' nodes are not installed.")
-
-        noise = NoisyLatentImage().create_noisy_latents(self.source, seed, size[3] * 8, size[2] * 8, size[0])[0]
+        noise = noise_nodes.create_noisy_latents(self.source, seed, size[3] * 8, size[2] * 8, size[0])
 
         mask = None
         if 'noise_mask' in samples:
             mask = samples['noise_mask']
 
         strength = self.start_strength + (self.end_strength - self.start_strength) * cur_step / self.total_step
-        samples = InjectNoise().inject_noise(samples, strength, noise, mask)[0]
+        samples = noise_nodes.inject_noise(samples, strength, noise, mask)
         logging.info(f"[Impact Pack] InjectNoiseHook: strength = {strength}")
 
         if mask is not None:
@@ -434,22 +472,14 @@ class InjectNoiseHookForDetailer(DetailerHook):
         size = samples['samples'].shape
         seed = cur_step + self.seed + cur_step
 
-        if "BNK_NoisyLatentImage" in nodes.NODE_CLASS_MAPPINGS and "BNK_InjectNoise" in nodes.NODE_CLASS_MAPPINGS:
-            NoisyLatentImage = nodes.NODE_CLASS_MAPPINGS["BNK_NoisyLatentImage"]
-            InjectNoise = nodes.NODE_CLASS_MAPPINGS["BNK_InjectNoise"]
-        else:
-            utils.try_install_custom_node('https://github.com/BlenderNeko/ComfyUI_Noise',
-                                          "To use 'NoiseInjectionDetailerHookProvider', 'ComfyUI Noise' extension is required.")
-            raise Exception("'BNK_NoisyLatentImage', 'BNK_InjectNoise' nodes are not installed.")
-
-        noise = NoisyLatentImage().create_noisy_latents(self.source, seed, size[3] * 8, size[2] * 8, size[0])[0]
+        noise = noise_nodes.create_noisy_latents(self.source, seed, size[3] * 8, size[2] * 8, size[0])
 
         mask = None
         if 'noise_mask' in samples:
             mask = samples['noise_mask']
 
         strength = self.start_strength + (self.end_strength - self.start_strength) * cur_step / total_step
-        samples = InjectNoise().inject_noise(samples, strength, noise, mask)[0]
+        samples = noise_nodes.inject_noise(samples, strength, noise, mask)
 
         if mask is not None:
             samples['noise_mask'] = mask
@@ -540,6 +570,31 @@ class SEGSLabelFilterDetailerHook(DetailerHook):
         return segs_nodes.SEGSLabelFilter().doit(segs, "", self.labels)[0]
 
 
+class SEGSRoundCornersDetailerHook(DetailerHook):
+    def __init__(self, radius):
+        super().__init__()
+        self.radius = radius
+
+    def post_detection(self, segs):
+        items = []
+        for seg in segs[1]:
+            ys, xs = np.nonzero(seg.cropped_mask > 0)
+            if len(xs) == 0:
+                items.append(seg)
+                continue
+
+            x1, y1, x2, y2 = int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())
+            r = min(self.radius, (x2 - x1) // 2, (y2 - y1) // 2)
+            rounded = np.zeros_like(seg.cropped_mask)
+            cv2.rectangle(rounded, (x1 + r, y1), (x2 - r, y2), 1, -1)
+            cv2.rectangle(rounded, (x1, y1 + r), (x2, y2 - r), 1, -1)
+            for x, y in ((x1 + r, y1 + r), (x2 - r, y1 + r), (x1 + r, y2 - r), (x2 - r, y2 - r)):
+                cv2.circle(rounded, (x, y), r, 1, -1)
+            items.append(seg._replace(cropped_mask=seg.cropped_mask * rounded))
+
+        return segs[0], items
+
+
 class LamaRemoverDetailerHook(DetailerHook):
     def __init__(self, mask_threshold, gaussblur_radius, skip_sampling):
         super().__init__()
@@ -567,7 +622,7 @@ class PreviewDetailerHook(DetailerHook):
         self.node_id = node_id
         self.quality = quality
 
-    async def send(self, image):
+    def send(self, image):
         if len(image) > 0:
             image = image[0].unsqueeze(0)
         img = utils.tensor2pil(image)
@@ -589,8 +644,7 @@ class PreviewDetailerHook(DetailerHook):
         PromptServer.instance.send_sync("impact-preview", {'node_id': self.node_id, 'item': item})
 
     def post_paste(self, image):
-        loop = asyncio.get_running_loop()
-        loop.create_task(self.send(image))
+        self.send(image)
         return image
 
 

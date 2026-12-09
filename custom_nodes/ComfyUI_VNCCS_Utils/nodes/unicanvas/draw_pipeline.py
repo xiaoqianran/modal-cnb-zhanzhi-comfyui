@@ -33,11 +33,11 @@ from .imaging import (
 from .latents import _repeat_conditioning_batch, _repeat_latent_batch
 from .loaders import _load_generation_assets
 from .locks import _COMFY_MODEL_OP_LOCK
-from .masking import _combine_mask_with_source_alpha, _make_gradient_denoise_mask, _make_gradient_paste_mask
+from .masking import _combine_mask_with_source_alpha
 from .performance import apply_step_cache, performance_label, step_cache_skip_reason
 from .progress import _set_draw_progress, interrupt_types, set_interrupt
 from .prompt_enhance import _release_generation_state, apply_auto_enhance
-from .sampling import _apply_differential_diffusion, _ensure_direct_sampling_prompt_context, _release_generation_sampling_refs
+from .sampling import _apply_differential_diffusion, _ensure_direct_sampling_prompt_context, _release_generation_sampling_refs, _sampling_image_progress
 
 
 if TYPE_CHECKING:
@@ -274,21 +274,20 @@ class ImageDrawPipeline:
         if ctx.mode not in MASKED_MODES:
             _uc_log(ctx.draw_id, "mask skipped", {"reason": f"mode is {ctx.mode}"})
             return
-        mask_image = ctx.cropped_mask_rgba if ctx.cropped_mask_rgba is not None else _decode_data_url(str(request.payload.get("mask") or ""), "RGBA")
+        original_mask = ctx.cropped_mask_rgba if ctx.cropped_mask_rgba is not None else _decode_data_url(str(request.payload.get("mask") or ""), "RGBA")
+        mask_image = original_mask
         if mask_image.size != ctx.source.size:
             _uc_log(ctx.draw_id, "mask resized to source size", {"from": mask_image.size, "to": ctx.source.size})
             mask_image = mask_image.resize(ctx.source.size, Image.Resampling.BILINEAR)
         if ctx.mode == "outpaint":
             mask_image = _combine_mask_with_source_alpha(mask_image, ctx.source_rgba)
-        denoise_mask_image, expanded_mask_area = _make_gradient_denoise_mask(mask_image, request.coherence_edge_size, ctx.draw_id)
-        ctx.paste_mask_image = _make_gradient_paste_mask(expanded_mask_area, request.mask_blur, ctx.draw_id)
+        denoise_mask_image, ctx.paste_mask_image = self.module.prepare_masks(ctx, mask_image, original_mask)
         if ctx.mode == "outpaint":
             ctx.source = ctx.reference_source = self.module.prepare_outpaint_reference_image(ctx.source_rgba, mask_image, ctx.draw_id)
         ctx.mask_image = mask_image
         ctx.mask = _pil_to_mask_tensor(denoise_mask_image)
         if float(ctx.mask.sum().item()) <= 0.0:
             self.drop_empty_mask()
-        self.module.on_mask_prepared(ctx)
         if ctx.mask_image is not None and debug_enabled():
             self.log_mask_debug()
 
@@ -368,10 +367,12 @@ class ImageDrawPipeline:
     def prepare_latent(self) -> None:
         ctx, request = self.ctx, self.request
         _set_draw_progress(ctx.draw_id, "latent", 0.32, 0, request.steps, "Preparing latent")
-        ctx.latent = _repeat_latent_batch(self.module.prepare_generation_latent(ctx), request.batch_size, ctx.draw_id)
+        batch_size = 1 if self.module.sequential_images else request.batch_size
+        ctx.settings["batch_size"] = batch_size
+        ctx.latent = _repeat_latent_batch(self.module.prepare_generation_latent(ctx), batch_size, ctx.draw_id)
         self.module.after_latent_prepared(ctx)
-        ctx.positive = _repeat_conditioning_batch(ctx.positive, request.batch_size, ctx.draw_id, "positive")
-        ctx.negative = _repeat_conditioning_batch(ctx.negative, request.batch_size, ctx.draw_id, "negative")
+        ctx.positive = _repeat_conditioning_batch(ctx.positive, batch_size, ctx.draw_id, "positive")
+        ctx.negative = _repeat_conditioning_batch(ctx.negative, batch_size, ctx.draw_id, "negative")
 
     def sample(self) -> None:
         ctx, request = self.ctx, self.request
@@ -386,12 +387,30 @@ class ImageDrawPipeline:
         # Core samplers report progress for "the current prompt"; a graph-less draw (and a family
         # with its own sample_latent) has none unless a queued prompt ran since startup.
         _ensure_direct_sampling_prompt_context()
-        ctx.latent = self.module.sample_latent(
+        if self.module.sequential_images and request.batch_size > 1:
+            samples = []
+            for index in range(request.batch_size):
+                seed = (request.seed + index) % (1 << 64)
+                with _sampling_image_progress(index, request.batch_size):
+                    latent = self.sample_image(dict(ctx.latent), seed)
+                samples.append({**latent, "samples": latent["samples"].cpu()})
+                del latent
+            ctx.latent = samples
+        else:
+            ctx.latent = self.sample_image(ctx.latent, request.seed)
+        # Drop sampling-only references before the VAE decode needs the memory.
+        ctx.model = ctx.clip = ctx.positive = ctx.negative = None
+        ctx.image_tensor = ctx.reference_image_tensor = ctx.mask = None
+        _release_generation_sampling_refs(ctx.settings, ctx.draw_id, COMMON_SCRATCH_KEYS + tuple(self.module.sampling_scratch_keys))
+
+    def sample_image(self, latent: Any, seed: int) -> Any:
+        ctx, request = self.ctx, self.request
+        return self.module.sample_latent(
             model=ctx.model,
             positive=ctx.positive,
             negative=ctx.negative,
-            latent=ctx.latent,
-            seed=request.seed,
+            latent=latent,
+            seed=seed,
             steps=request.steps,
             cfg=request.cfg,
             sampler_name=request.sampler_name,
@@ -402,17 +421,15 @@ class ImageDrawPipeline:
             width=ctx.width,
             height=ctx.height,
         )
-        # Drop sampling-only references before the VAE decode needs the memory.
-        ctx.model = ctx.clip = ctx.positive = ctx.negative = None
-        ctx.image_tensor = ctx.reference_image_tensor = ctx.mask = None
-        _release_generation_sampling_refs(ctx.settings, ctx.draw_id, COMMON_SCRATCH_KEYS + tuple(self.module.sampling_scratch_keys))
 
     def decode(self) -> None:
         ctx, steps = self.ctx, self.request.steps
         _set_draw_progress(ctx.draw_id, "decoding", 0.88, steps, steps, "Decoding")
-        ctx.decoded = self.module.decode_samples(ctx.vae, ctx.latent, ctx.settings)
-        _uc_log(ctx.draw_id, "decoded image tensor", _tensor_debug(ctx.decoded))
-        ctx.result_images = _image_tensor_to_pil_list(ctx.decoded)
+        latents = ctx.latent if isinstance(ctx.latent, list) else [ctx.latent]
+        for latent in latents:
+            ctx.decoded = self.module.decode_samples(ctx.vae, latent, ctx.settings)
+            _uc_log(ctx.draw_id, "decoded image tensor", _tensor_debug(ctx.decoded))
+            ctx.result_images.extend(_image_tensor_to_pil_list(ctx.decoded))
 
     def fit_to_output(self) -> None:
         ctx = self.ctx

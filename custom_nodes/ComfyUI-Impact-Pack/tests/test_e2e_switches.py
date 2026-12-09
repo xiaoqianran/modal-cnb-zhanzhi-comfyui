@@ -1,7 +1,9 @@
 from argparse import Namespace
+import io
 import json
 import os
 from pathlib import Path
+import time
 
 import pytest
 from PIL import Image
@@ -340,11 +342,14 @@ def test_inversed_switch_disconnected_chain_on_prompt(ui):
         "preview": {"class_type": "PreviewImage", "inputs": {"images": ["second", 0]}},
         "control": {"class_type": "PreviewImage", "inputs": {"images": ["source", 0]}},
     }
-    browser.new_workflow()
-    browser.load_workflow({"name": "inversed-switch-chain.json", "mimeType": "application/json",
-                           "buffer": json.dumps(prompt).encode()}, len(prompt))
+    def load_with_select_saved_as(value):
+        prompt["select"]["inputs"]["value"] = value
+        browser.new_workflow()
+        browser.load_workflow({"name": "inversed-switch-chain.json", "mimeType": "application/json",
+                               "buffer": json.dumps(prompt).encode()}, len(prompt))
+
     for value in (1, 2, 1):
-        browser.set_number("ImpactInt", "value", value)
+        load_with_select_saved_as(value)
         entry = browser.run()
         outputs = set(browser.images(entry))
         assert outputs == ({"control", "preview"} if value == 1 else {"control"})
@@ -529,3 +534,493 @@ def test_segs_concat_after_loading(ui):
                            "buffer": json.dumps(saved).encode("utf-8")}, len(prompt))
     assert slots(browser) == before
     assert text_outputs(browser) == {"preview": ["2"]}
+
+
+NODES_2 = "Comfy.VueNodes.Enabled"
+
+
+def marked_slots(browser, node_id, side):
+    if browser.app.evaluate(f"app => app.extensionManager.setting.get('{NODES_2}')"):
+        return browser.page.evaluate("""([id, side]) => [...document.querySelectorAll(`[data-node-id="${id}"] .lg-slot--${side}:not(.lg-slot--dot-only)`)]
+            .map(row => [row, getComputedStyle(row, '::after')])
+            .filter(([row, bar]) => bar.content !== 'none' && getComputedStyle(row).backgroundColor !== 'rgba(0, 0, 0, 0)')
+            .map(([row, bar]) => [row.textContent.trim(), Number(bar.opacity) < 1 ? 'weak' : 'solid'])""", [node_id, side])
+    rows = browser.app.evaluate("""(app, [id, side]) => {
+        const node = app.graph.getNodeById(id);
+        const ctx = document.createElement('canvas').getContext('2d');
+        ctx.font = app.canvas.inner_text_font;
+        const sends = side === 'output', inward = sends ? -1 : 1;
+        const pos = (slots, index) => slots === 'inputs' ? node.getInputPos(index) : node.getOutputPos(index);
+        const [own, facing] = sends ? ['outputs', 'inputs'] : ['inputs', 'outputs'];
+        const slots = node[own].map((slot, index) => [slot, index]).filter(([slot]) => sends || /^input\\d+$/.test(slot.name));
+        const label = slot => slot.label || slot.localized_name || slot.name;
+        const longest = Math.max(...slots.map(([slot]) => ctx.measureText(label(slot)).width));
+        const area = (x, from, to, y) => [...app.canvasPosToClientPos([x + Math.min(from, to), y - 6]), ...app.canvasPosToClientPos([x + Math.max(from, to), y + 6])];
+        return slots.map(([slot, index]) => {
+            const [x, y] = pos(own, index);
+            const other = node[facing].findIndex((_, k) => Math.abs(pos(facing, k)[1] - y) < 1);
+            const room = other < 0 ? Infinity : inward * (pos(facing, other)[0] - x) - 10 - ctx.measureText(label(node[facing][other])).width - 11;
+            const column = x + inward * Math.min(longest + 16, room);
+            return [label(slot), ...area(column, inward * 1.5, inward * 3.5, y), ...area(column, -inward * 4, -inward, y)];
+        });
+    }""", [node_id, side])
+    with Image.open(io.BytesIO(browser.page.screenshot())) as shot:
+        shot = shot.convert("RGB")
+    def middle(left, top, right, bottom):
+        values = sorted(min(shot.getpixel((x, y))) for x in range(round(left), round(right)) for y in range(round(top), round(bottom)))
+        return values[len(values) // 2]
+
+    marked = []
+    for label, *bar_area in rows:
+        bar, tint = middle(*bar_area[:4]), middle(*bar_area[4:])
+        row_is_tinted = 62 <= tint < 120
+        if row_is_tinted and bar >= 200:
+            marked.append([label, "solid"])
+        elif row_is_tinted and bar >= 120:
+            marked.append([label, "weak"])
+    return marked
+
+
+def expect_marked(browser, node_id, expected, side="input"):
+    deadline = time.monotonic() + 5
+    while (marked := marked_slots(browser, node_id, side)) != expected and time.monotonic() < deadline:
+        browser.page.wait_for_timeout(100)
+    assert marked == expected
+
+
+def clear_execution_cache(browser):
+    browser.app.evaluate("app => app.extensionManager.command.execute('Comfy.Memory.UnloadModelsAndExecutionCache')")
+    browser.page.wait_for_timeout(1500)
+
+
+def set_value(browser, nodes_2, node_type, widget, value):
+    if nodes_2:
+        node_id = browser.app.evaluate("(app, type) => String(app.graph._nodes.find(n => n.type === type).id)", node_type)
+        box = browser.page.locator(f'[data-node-id="{node_id}"] [data-widget-name="{widget}"] input')
+        box.fill(str(value))
+        box.press("Enter")
+    else:
+        browser.set_number(node_type, widget, value)
+
+
+@pytest.fixture(params=[False, True], ids=["canvas", "nodes_2"])
+def renderer(ui, request):
+    browser, _ = ui
+    before = browser.app.evaluate(f"app => app.extensionManager.setting.get('{NODES_2}')")
+    browser.app.evaluate(f"app => app.extensionManager.setting.set('{NODES_2}', {json.dumps(request.param)})")
+    yield browser, request.param
+    browser.app.evaluate(f"app => app.extensionManager.setting.set('{NODES_2}', {json.dumps(bool(before))})")
+
+
+def rename_slot(browser, nodes_2, node_id, name, text, side="input"):
+    x, y = browser.app.evaluate("""(app, [id, name, side]) => { const n = app.graph.getNodeById(id);
+        if (side === 'input') return app.canvasPosToClientPos(n.getInputPos(n.inputs.findIndex(i => i.name === name)));
+        return app.canvasPosToClientPos(n.getOutputPos(n.outputs.findIndex(o => o.name === name))); }""", [node_id, name, side])
+    if nodes_2:
+        browser.page.mouse.dblclick(x + 25, y)
+        box = browser.page.locator(f'[data-node-id="{node_id}"] .lg-slot--input input')
+    else:
+        browser.page.mouse.click(x, y, button="right")
+        browser.page.get_by_text("Rename Slot", exact=True).click()
+        box = browser.page.locator(".graphdialog input")
+    box.fill(text)
+    box.press("Enter")
+    browser.page.mouse.move(1500, 950)
+
+
+def test_switch_marks_selected_input(renderer):
+    browser, nodes_2 = renderer
+    browser.new_workflow()
+    browser.load_workflow(Path(__file__).parent / "workflows" / "switch-inputs.json", 5)
+    expect_marked(browser, "10", [["input2", "solid"]])
+    saved = browser.app.evaluate("app => app.graph.serialize()")
+    set_value(browser, nodes_2, "ImpactSwitch", "select", 3)
+    expect_marked(browser, "10", [["input3", "solid"]])
+    set_value(browser, nodes_2, "ImpactSwitch", "select", 2)
+    expect_marked(browser, "10", [["input2", "solid"]])
+    assert browser.app.evaluate("app => app.graph.serialize()") == saved
+    rename_slot(browser, nodes_2, "10", "input1", "1️⃣ the longest label ✅")
+    expect_marked(browser, "10", [["input2", "solid"]])
+
+
+def test_switch_marks_input_taken_by_the_run_when_select_is_linked(renderer):
+    browser, nodes_2 = renderer
+    browser.new_workflow()
+    browser.load_workflow(Path(__file__).parent / "workflows" / "switch-inputs.json", 5)
+    browser.add_node("Int", "PrimitiveInt", 700, 850)
+    browser.connect("PrimitiveInt", "ImpactSwitch", 1)
+    set_value(browser, nodes_2, "PrimitiveInt", "value", 2)
+    expect_marked(browser, "10", [])
+    clear_execution_cache(browser)
+    saved = browser.app.evaluate("app => app.graph.serialize()")
+    assert text_outputs(browser) == {"20": ["second"]}
+    expect_marked(browser, "10", [["input2", "weak"]])
+    assert browser.app.evaluate("app => app.graph.serialize()") == saved
+    set_value(browser, nodes_2, "PrimitiveInt", "value", 3)
+    expect_marked(browser, "10", [["input2", "weak"]])
+    assert text_outputs(browser) == {"20": ["third"]}
+    expect_marked(browser, "10", [["input3", "weak"]])
+    entry = browser.run()
+    assert "10" in next(detail["nodes"] for kind, detail in entry["status"]["messages"] if kind == "execution_cached")
+    expect_marked(browser, "10", [["input3", "weak"]])
+    delete_node(browser, browser.app.evaluate("app => app.graph._nodes.find(n => n.type === 'PrimitiveInt').id"))
+    expect_marked(browser, "10", [["input2", "solid"]])
+
+
+def test_switch_marks_nothing_when_the_run_took_an_input_it_does_not_have(renderer):
+    browser, nodes_2 = renderer
+    console = []
+    browser.page.on("console", lambda message: console.append(message.text) if message.type == "error" else None)
+    browser.new_workflow()
+    browser.load_workflow(Path(__file__).parent / "workflows" / "switch-inputs.json", 5)
+    browser.add_node("Int", "PrimitiveInt", 700, 850)
+    browser.connect("PrimitiveInt", "ImpactSwitch", 1)
+    set_value(browser, nodes_2, "PrimitiveInt", "value", 7)
+    clear_execution_cache(browser)
+    assert text_outputs(browser) == {"20": ["None"]}
+    browser.page.wait_for_timeout(500)
+    expect_marked(browser, "10", [])
+    assert not console, console
+
+
+INVERSED = Path(__file__).parent / "workflows" / "inversed-switch-outputs.json"
+
+
+def test_inversed_switch_marks_selected_output(renderer):
+    browser, nodes_2 = renderer
+    browser.new_workflow()
+    browser.load_workflow(INVERSED, 5)
+    expect_marked(browser, "10", [["output2", "solid"]], side="output")
+    saved = browser.app.evaluate("app => app.graph.serialize()")
+    set_value(browser, nodes_2, "ImpactInversedSwitch", "select", 3)
+    expect_marked(browser, "10", [["output3", "solid"]], side="output")
+    set_value(browser, nodes_2, "ImpactInversedSwitch", "select", 2)
+    expect_marked(browser, "10", [["output2", "solid"]], side="output")
+    assert browser.app.evaluate("app => app.graph.serialize()") == saved
+    # Nodes 2.0 of frontend 1.59.15 renames no output slot.
+    if not nodes_2:
+        rename_slot(browser, nodes_2, "10", "output1", "1️⃣ the longest label ✅", side="output")
+        expect_marked(browser, "10", [["output2", "solid"]], side="output")
+
+
+def test_inversed_switch_marks_output_sent_to_by_the_run_when_select_is_linked(renderer):
+    browser, nodes_2 = renderer
+    browser.new_workflow()
+    browser.load_workflow(INVERSED, 5)
+    browser.add_node("Int", "PrimitiveInt", 700, 850)
+    browser.connect("PrimitiveInt", "ImpactInversedSwitch", 1)
+    set_value(browser, nodes_2, "PrimitiveInt", "value", 1)
+    expect_marked(browser, "10", [], side="output")
+    clear_execution_cache(browser)
+    saved = browser.app.evaluate("app => app.graph.serialize()")
+    assert text_outputs(browser) == {"20": ["routed"]}
+    expect_marked(browser, "10", [["output1", "weak"]], side="output")
+    assert browser.app.evaluate("app => app.graph.serialize()") == saved
+    set_value(browser, nodes_2, "PrimitiveInt", "value", 3)
+    expect_marked(browser, "10", [["output1", "weak"]], side="output")
+    assert text_outputs(browser) == {"22": ["routed"]}
+    expect_marked(browser, "10", [["output3", "weak"]], side="output")
+    entry = browser.run()
+    assert "10" in next(detail["nodes"] for kind, detail in entry["status"]["messages"] if kind == "execution_cached")
+    expect_marked(browser, "10", [["output3", "weak"]], side="output")
+    delete_node(browser, browser.app.evaluate("app => app.graph._nodes.find(n => n.type === 'PrimitiveInt').id"))
+    expect_marked(browser, "10", [["output2", "solid"]], side="output")
+
+
+PICK = '[data-testid="selection-toolbox"] button[aria-label="Impact: Select in the linked switches"]'
+MENU_ROWS = ".litecontextmenu .litemenu-entry"
+
+
+def click_title(browser, node_id):
+    browser.page.mouse.click(*browser.app.evaluate("""(app, id) => {
+        const header = document.querySelector(`[data-node-id="${id}"] .lg-node-header`)?.getBoundingClientRect();
+        if (header) return [header.left + 60, header.top + header.height / 2];
+        const node = app.graph.getNodeById(id);
+        return app.canvasPosToClientPos([node.pos[0] + 60, node.pos[1] - 15]);
+    }""", node_id))
+    expect(browser.page.locator('[data-testid="selection-toolbox"]')).to_be_visible()
+
+
+def selects(browser):
+    return browser.app.evaluate("""app => Object.fromEntries(app.graph._nodes.filter(n => ['ImpactSwitch', 'ImpactInversedSwitch'].includes(n.type))
+        .map(n => [n.id, n.widgets.find(w => w.name === 'select').value]))""")
+
+
+def menu_rows(browser):
+    return browser.page.locator(MENU_ROWS).evaluate_all("rows => rows.filter(row => row.textContent).map(row => [row.textContent, row.classList.contains('disabled')])")
+
+
+def link(browser, source_id, target_id, name):
+    points = browser.app.evaluate("""(app, [source, target, name]) => { const to = app.graph.getNodeById(target);
+        return [app.graph.getNodeById(source).getConnectionPos(false, 0), to.getConnectionPos(true, to.inputs.findIndex(i => i.name === name))]
+            .map(point => app.canvasPosToClientPos(point)); }""", [source_id, target_id, name])
+    browser.page.mouse.move(*points[0])
+    browser.page.mouse.down()
+    browser.page.mouse.move(*points[1], steps=12)
+    browser.page.mouse.up()
+    browser.page.wait_for_function("""({app, target, name}) => app.graph.getNodeById(target).inputs.find(i => i.name === name).link != null""",
+                                   arg={"app": browser.app, "target": target_id, "name": name})
+
+
+def test_switch_pick_button_of_the_toolbox_selects_the_node(renderer):
+    browser, nodes_2 = renderer
+    button = browser.page.locator(PICK)
+    browser.new_workflow()
+    browser.load_workflow(Path(__file__).parent / "workflows" / "switch-inputs.json", 5)
+    click_title(browser, 10)
+    expect(button).to_have_count(0)
+    click_title(browser, 3)
+    expect(button).to_be_visible()
+    assert button.locator("i").evaluate("icon => getComputedStyle(icon).maskImage.startsWith('url') && icon.getBoundingClientRect().width") == 16
+    assert selects(browser) == {"10": 2}
+
+    button.click()
+    assert selects(browser) == {"10": 3}
+    expect(browser.page.locator(MENU_ROWS)).to_have_count(0)
+    expect_marked(browser, "10", [["input3", "solid"]])
+    if nodes_2:
+        expect(browser.page.locator('[data-node-id="10"] [data-widget-name="select"] input')).to_have_value("3")
+    browser.page.keyboard.press("Control+z")
+    browser.page.wait_for_function("app => app.graph.getNodeById(10).widgets.find(w => w.name === 'select').value === 2", arg=browser.app)
+    click_title(browser, 3)
+    button.click()
+    assert text_outputs(browser) == {"20": ["third"]}
+
+
+def test_switch_pick_button_of_the_toolbox_lists_every_linked_switch(renderer):
+    browser, _ = renderer
+    button, rows = browser.page.locator(PICK), browser.page.locator(MENU_ROWS)
+    browser.new_workflow()
+    browser.load_workflow(Path(__file__).parent / "workflows" / "switch-inputs.json", 5)
+    browser.add_node("Switch (Any)", "ImpactSwitch", 700, 850)
+    other = browser.app.evaluate("app => app.graph._nodes.findLast(n => n.type === 'ImpactSwitch').id")
+    link(browser, 1, other, "input1")
+    link(browser, 3, other, "input2")
+
+    click_title(browser, 3)
+    button.click()
+    pressed, menu = button.bounding_box(), browser.page.locator(".litecontextmenu").bounding_box()
+    assert menu["x"] <= pressed["x"] + pressed["width"] / 2 <= menu["x"] + menu["width"]
+    assert menu["y"] <= pressed["y"] + pressed["height"] / 2 <= menu["y"] + menu["height"]
+    assert menu_rows(browser) == [["All", False], ["Switch (Any) #10: input3", False], [f"Switch (Any) #{other}: input2", False]]
+    assert selects(browser) == {"10": 2, str(other): 1}
+    rows.filter(has_text="All").click()
+    assert selects(browser) == {"10": 3, str(other): 2}
+    expect(rows).to_have_count(0)
+
+    click_title(browser, 1)
+    button.click()
+    rows.filter(has_text=f"#{other}").click()
+    assert selects(browser) == {"10": 3, str(other): 1}
+    button.click()
+    assert menu_rows(browser) == [["All", False], ["Switch (Any) #10: input1", False], [f"Switch (Any) #{other}: input1", True]]
+    expect(rows.filter(has_text=f"#{other}")).to_be_disabled()
+    browser.page.keyboard.press("Escape")
+
+    browser.add_node("Int", "PrimitiveInt", 1100, 850)
+    browser.connect("PrimitiveInt", "ImpactSwitch", 1)
+    click_title(browser, 2)
+    expect(button).to_have_count(0)
+    click_title(browser, 3)
+    button.click()
+    assert selects(browser) == {"10": 3, str(other): 2}
+    expect(rows).to_have_count(0)
+
+
+def test_switch_pick_button_of_the_toolbox_selects_the_output_of_an_inversed_switch(renderer):
+    browser, nodes_2 = renderer
+    button = browser.page.locator(PICK)
+    browser.new_workflow()
+    browser.load_workflow(INVERSED, 5)
+    click_title(browser, 10)
+    expect(button).to_have_count(0)
+    click_title(browser, 22)
+    expect(button).to_be_visible()
+    assert selects(browser) == {"10": 2}
+
+    button.click()
+    assert selects(browser) == {"10": 3}
+    expect(browser.page.locator(MENU_ROWS)).to_have_count(0)
+    expect_marked(browser, "10", [["output3", "solid"]], side="output")
+    if nodes_2:
+        expect(browser.page.locator('[data-node-id="10"] [data-widget-name="select"] input')).to_have_value("3")
+    browser.page.keyboard.press("Control+z")
+    browser.page.wait_for_function("app => app.graph.getNodeById(10).widgets.find(w => w.name === 'select').value === 2", arg=browser.app)
+    expect_marked(browser, "10", [["output2", "solid"]], side="output")
+    click_title(browser, 22)
+    button.click()
+    assert text_outputs(browser) == {"22": ["routed"]}
+
+
+def test_switch_pick_button_of_the_toolbox_lists_an_inversed_switch_and_a_switch(renderer):
+    browser, nodes_2 = renderer
+    button, rows = browser.page.locator(PICK), browser.page.locator(MENU_ROWS)
+    browser.new_workflow()
+    browser.load_workflow(INVERSED, 5)
+    browser.add_node("Switch (Any)", "ImpactSwitch", 300, 850)
+    switch = browser.app.evaluate("app => app.graph._nodes.find(n => n.type === 'ImpactSwitch').id")
+    link(browser, 1, switch, "input1")
+    link(browser, 22, switch, "input2")
+    set_value(browser, nodes_2, "ImpactInversedSwitch", "select", 1)
+
+    click_title(browser, 22)
+    button.click()
+    assert menu_rows(browser) == [["All", False], ["Inversed Switch (Any): output3", False], ["Switch (Any): input2", False]]
+    rows.filter(has_text="All").click()
+    assert selects(browser) == {"10": 3, str(switch): 2}
+    expect(rows).to_have_count(0)
+    button.click()
+    assert menu_rows(browser) == [["All", True], ["Inversed Switch (Any): output3", True], ["Switch (Any): input2", True]]
+    browser.page.keyboard.press("Escape")
+    browser.page.keyboard.press("Control+z")
+    browser.page.wait_for_function("app => app.graph.getNodeById(10).widgets.find(w => w.name === 'select').value === 1", arg=browser.app)
+    assert selects(browser) == {"10": 1, str(switch): 1}
+
+
+INT_STATE = """(app, id) => { const widget = app.graph.getNodeById(id).widgets[0];
+    const unlinked = LiteGraph.registered_node_types.ImpactInt.nodeData.input.required.value[1];
+    return [widget.value, widget.options.min === unlinked.min && widget.options.max === unlinked.max ? 'unlinked' : [widget.options.min, widget.options.max]]; }"""
+
+
+def add_int(browser):
+    browser.add_node("ImpactInt", "ImpactInt", 700, 850)
+    return browser.app.evaluate("app => app.graph._nodes.find(n => n.type === 'ImpactInt').id")
+
+
+def type_int(browser, nodes_2, node_id, text):
+    if nodes_2:
+        box = browser.page.locator(f'[data-node-id="{node_id}"] [data-widget-name="value"] input')
+    else:
+        browser.page.mouse.dblclick(*browser.point("ImpactInt", widget="value"), delay=100)
+        box = browser.page.locator("input.value:visible")
+    box.fill(str(text))
+    box.press("Enter")
+
+
+def expect_int(browser, nodes_2, node_id, value, limits):
+    try:
+        browser.page.wait_for_function(f"({{app, id, expected}}) => JSON.stringify(({INT_STATE})(app, id)) === expected",
+                                       arg={"app": browser.app, "id": node_id, "expected": json.dumps([value, limits], separators=(",", ":"))})
+    except PlaywrightTimeoutError:
+        assert browser.app.evaluate(INT_STATE, node_id) == [value, limits]
+    if nodes_2:
+        expect(browser.page.locator(f'[data-node-id="{node_id}"] [data-widget-name="value"] input')).to_have_value(str(value))
+
+
+def test_int_linked_to_the_select_of_a_switch_takes_its_range(renderer):
+    browser, nodes_2 = renderer
+    browser.new_workflow()
+    browser.load_workflow(Path(__file__).parent / "workflows" / "switch-inputs.json", 5)
+    number = add_int(browser)
+    type_int(browser, nodes_2, number, 9)
+    expect_int(browser, nodes_2, number, 9, "unlinked")
+    type_int(browser, nodes_2, number, 0)
+    expect_int(browser, nodes_2, number, 0, "unlinked")
+
+    link(browser, number, 10, "select")
+    expect_int(browser, nodes_2, number, 1, [1, 3])
+    browser.page.mouse.click(1250, 650)
+    browser.page.keyboard.press("Control+z")
+    expect_int(browser, nodes_2, number, 0, "unlinked")
+    browser.page.keyboard.press("Control+y")
+    expect_int(browser, nodes_2, number, 1, [1, 3])
+    type_int(browser, nodes_2, number, 9)
+    expect_int(browser, nodes_2, number, 3, [1, 3])
+    assert text_outputs(browser) == {"20": ["third"]}
+    type_int(browser, nodes_2, number, 0)
+    expect_int(browser, nodes_2, number, 1, [1, 3])
+    link(browser, number, 1, "seed")
+    type_int(browser, nodes_2, number, 9)
+    expect_int(browser, nodes_2, number, 3, [1, 3])
+
+    delete_node(browser, 3)
+    expect_int(browser, nodes_2, number, 2, [1, 2])
+    while not browser.app.evaluate("app => !!app.graph.getNodeById(3)"):
+        browser.page.keyboard.press("Control+z")
+        browser.page.wait_for_timeout(500)
+    expect_int(browser, nodes_2, number, 3, [1, 3])
+    delete_node(browser, 10)
+    expect_int(browser, nodes_2, number, 3, "unlinked")
+    type_int(browser, nodes_2, number, 9)
+    expect_int(browser, nodes_2, number, 9, "unlinked")
+
+
+def test_int_linked_to_the_selects_of_several_switches_takes_the_smallest_range(renderer):
+    browser, nodes_2 = renderer
+    browser.new_workflow()
+    browser.load_workflow(Path(__file__).parent / "workflows" / "switch-inputs.json", 5)
+    number = add_int(browser)
+    browser.add_node("Switch (Any)", "ImpactSwitch", 1050, 150)
+    small = browser.app.evaluate("app => app.graph._nodes.findLast(n => n.type === 'ImpactSwitch').id")
+    link(browser, 1, small, "input1")
+    link(browser, number, 10, "select")
+    type_int(browser, nodes_2, number, 3)
+    expect_int(browser, nodes_2, number, 3, [1, 3])
+
+    link(browser, number, small, "select")
+    expect_int(browser, nodes_2, number, 1, [1, 1])
+    link(browser, 2, small, "input2")
+    expect_int(browser, nodes_2, number, 1, [1, 2])
+    type_int(browser, nodes_2, number, 9)
+    expect_int(browser, nodes_2, number, 2, [1, 2])
+
+    small = browser.app.evaluate("app => app.graph._nodes.findLast(n => n.type === 'ImpactSwitch').id")
+    delete_node(browser, small)
+    expect_int(browser, nodes_2, number, 2, [1, 3])
+    delete_node(browser, 10)
+    expect_int(browser, nodes_2, number, 2, "unlinked")
+
+
+def test_int_linked_to_another_input_of_a_switch_keeps_its_range(renderer):
+    browser, nodes_2 = renderer
+    browser.new_workflow()
+    number = add_int(browser)
+    browser.add_node("Switch (Any)", "ImpactSwitch", 1050, 300)
+    switch = browser.app.evaluate("app => app.graph._nodes.find(n => n.type === 'ImpactSwitch').id")
+    link(browser, number, switch, "input1")
+    link(browser, number, switch, "input2")
+    expect_int(browser, nodes_2, number, 0, "unlinked")
+    type_int(browser, nodes_2, number, 9)
+    expect_int(browser, nodes_2, number, 9, "unlinked")
+    link(browser, number, switch, "select")
+    expect_int(browser, nodes_2, number, 2, [1, 2])
+
+
+def test_int_linked_to_the_select_of_an_inversed_switch_takes_its_range(renderer):
+    browser, nodes_2 = renderer
+    browser.new_workflow()
+    browser.load_workflow(INVERSED, 5)
+    number = add_int(browser)
+    link(browser, number, 10, "select")
+    expect_int(browser, nodes_2, number, 1, [1, 3])
+    type_int(browser, nodes_2, number, 9)
+    expect_int(browser, nodes_2, number, 3, [1, 3])
+    assert text_outputs(browser) == {"22": ["routed"]}
+    delete_node(browser, 22)
+    expect_int(browser, nodes_2, number, 2, [1, 2])
+
+
+def test_int_keeps_the_value_a_workflow_saved_and_takes_the_range_of_the_loaded_switch(renderer, tmp_path):
+    browser, nodes_2 = renderer
+    browser.new_workflow()
+    browser.load_workflow(Path(__file__).parent / "workflows" / "switch-inputs.json", 5)
+    number = add_int(browser)
+    link(browser, number, 10, "select")
+    expect_int(browser, nodes_2, number, 1, [1, 3])
+
+    saved = browser.app.evaluate("app => app.graph.serialize()")
+    widget = next(node for node in saved["nodes"] if node["type"] == "ImpactInt")
+    assert widget["widgets_values"] == [1]
+    # The frontend restores from one or the other, by its setting for named values.
+    widget["widgets_values"] = [5]
+    widget["widgets_values_named"] = {"value": 5}
+    path = tmp_path / "saved.json"
+    path.write_text(json.dumps(saved))
+    browser.new_workflow()
+    browser.load_workflow(path, 6)
+    browser.page.wait_for_timeout(500)
+    expect_int(browser, nodes_2, number, 5, [1, 3])
+    assert browser.run()["outputs"]["20"]["text"] == ["None"]
+    type_int(browser, nodes_2, number, 4)
+    expect_int(browser, nodes_2, number, 3, [1, 3])
+    assert text_outputs(browser) == {"20": ["third"]}

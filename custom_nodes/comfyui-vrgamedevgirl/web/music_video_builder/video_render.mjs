@@ -1,6 +1,8 @@
+import { assertMiniMaxLorasInstalled } from "./minimax_lora_validation.mjs";
 import { cloneSceneAsOverlay, overlayClipIsEnabled } from "../VRGDG_OverlayTrack.js";
 import { seedanceSceneAudioInput, seedanceSettings, seedanceStitchAudioItems, validateApiVideoScene } from "./api_video.mjs";
 import {
+  getJson,
   postJson,
   queueWorkflowPrompt,
   resolveComfyVideoPath,
@@ -8,9 +10,11 @@ import {
   waitForVideos,
 } from "./comfy_api.mjs";
 import { DEFAULT_LTX_INGREDIENTS_HEIGHT, DEFAULT_LTX_INGREDIENTS_WIDTH } from "./constants.mjs";
-import { makeButton, makeField, makeInput, normalizeProjectVideoEngine, toast } from "./controls.mjs";
+import { bindLlmText, llmText, makeButton, makeField, makeInput, normalizeProjectVideoEngine, toast } from "./controls.mjs";
 import { showFinalVideoReadyModal } from "./dialogs.mjs";
 import { applyOverlayAfterStitch } from "./overlay_render.mjs";
+import { applyThumbnailIntroAfterStitch, applyVideoIntroAfterStitch } from "./thumbnail.mjs";
+import { stitchIsFullVideo } from "./thumbnail_state.mjs";
 import { transitionsForStitch } from "./transition_actions.mjs";
 import { looksForStitch } from "./look_actions.mjs";
 import { chooseBatchModeAction } from "./project_actions.mjs";
@@ -22,7 +26,7 @@ import { miniMaxI2VLastFrame, miniMaxI2VFramePaths } from "./minimax_keyframe_st
 import { setButtonGroupState } from "./inspector.mjs";
 import { isMiniMaxH3LatentContinuationMode, miniMaxH3FrameSize, miniMaxH3ModeLabel, normalizeMiniMaxH3Mode, normalizeMiniMaxH3Pipeline } from "./minimax_h3.mjs";
 import { refmodPreviewUrl } from "./refmod_card.mjs";
-import { attachRefmodLabels, referencePayload } from "./refmod_labels.mjs";
+import { attachRefmodLabels, motionLengthWarnings, referencePayload } from "./refmod_labels.mjs";
 import { miniMaxDialogueOrderText } from "./minimax_prompt.mjs";
 import { applyTriggerPhrase, segmentUsesNoLipSyncPerformance } from "./prompt_text.mjs";
 import { normalizeVideoPromptOrigin, sortSegments } from "./segments.mjs";
@@ -54,7 +58,7 @@ export function showMultiSelectHint() {
   const selectedBatch = document.createElement("div");
   selectedBatch.innerHTML = `<strong style="color:#e0f2fe;">Batch render selected scenes</strong><br>When two or more scenes are selected, Image All, LLM All, Render All, and Build Full Video offer a selected-scenes option. Use it to generate prompts, images, or videos for only those selected scenes. Selected Render/Build does not stitch a final video.`;
   const preview = document.createElement("div");
-  preview.innerHTML = `<strong style="color:#e0f2fe;">Stitch Preview</strong><br>Use the Stitch Preview menu option to make a quick complete video from selected scenes or from a start/end scene range. Inserts are included automatically, and no Gemma, image generation, or video rendering is run.`;
+  preview.innerHTML = llmText(`<strong style="color:#e0f2fe;">Stitch Preview</strong><br>Use the Stitch Preview menu option to make a quick complete video from selected scenes or from a start/end scene range. Inserts are included automatically, and no Gemma, image generation, or video rendering is run.`);
   const note = document.createElement("div");
   note.textContent = "Selected scenes turn red. Ctrl/Cmd-click toggles scenes on or off; a plain click returns to normal single-scene editing.";
   note.style.cssText = "border:1px solid #334155;border-radius:6px;background:#0f172a;padding:9px;color:#cbd5e1;";
@@ -86,7 +90,7 @@ export function createVideoRender({
   loadDirtyLatentBadges, ltx25RtvSceneOrdinal, miniMaxH3ContinuityModeForSegment, miniMaxH3ModeForSegment,
   miniMaxH3PromptVisionImages, miniMaxH3SceneImageIsPromptInspiration, miniMaxH3SettingsForSegment,
   miniMaxOrderedImageReferenceItemsForSegment, miniMaxPrompt, miniMaxPromptReferenceMismatch,
-  miniMaxReferenceKeysForSegment, miniMaxRenderReferenceImagePaths, miniMaxSceneVideoButtons,
+  miniMaxReferenceKeysForSegment, miniMaxRefmodItemsForSegment, miniMaxRenderReferenceImagePaths, miniMaxSceneVideoButtons,
   nextOverlaySlotNumber, persistIngredientsSheetImages, prepareFLFRenderedFrameNextScene,
   previousAutoChainSourceSegment, projectInput, promptRunnerActionName, pushHistory, render, renderList,
   requireActiveSegment, rtvReferencesForSegment, runClearMemoryWorkflowQuiet, runMiniMaxH3PromptGeneration,
@@ -849,12 +853,14 @@ export function createVideoRender({
         throw error;
       }
     }
-    const editedAudio = await prepareEditedAudio(state, projectInput.value || state.projectFolder, { generation: true });
     // The panel can still contain a newer value than the project object when a
     // render is started immediately after editing a field. Flush the active
     // scene one last time before taking the settings snapshot used to build
     // the hidden workflow.
     if (segment?.id === activeSegment()?.id) saveMiniMaxH3SettingsFromPanel();
+    const loraInventory = await getJson("/vrgdg/workflow_runner/lora_list");
+    assertMiniMaxLorasInstalled(miniMaxH3SettingsForSegment(segment), loraInventory.loras || []);
+    const editedAudio = await prepareEditedAudio(state, projectInput.value || state.projectFolder, { generation: true });
     const panelSegmentId = activeSegment()?.id;
     const progressBase = Number(options.progressBase ?? 0);
     const progressSpan = Number(options.progressSpan ?? 100);
@@ -899,8 +905,11 @@ export function createVideoRender({
     const promptBase = String(generatedContinuityPrompt || (options.prompt ?? (segment?.minimax_h3_prompt || segment?.i2v_prompt || ""))).trim();
     // A prompt written before the RefMod pipeline was switched on (or before its RefMods changed) may not name them yet.
     // Putting each RefMod's label next to its character is safe to repeat, so it is done again here.
+    const sceneRefmodItems = () => (typeof miniMaxRefmodItemsForSegment === "function"
+      ? miniMaxRefmodItemsForSegment(segment)
+      : miniMaxOrderedImageReferenceItemsForSegment(segment, mode).map((item) => item.refmod).filter(Boolean));
     const prompt = refmodPipeline
-      ? attachRefmodLabels(promptBase, miniMaxOrderedImageReferenceItemsForSegment(segment, mode).map((item) => item.refmod).filter(Boolean))
+      ? attachRefmodLabels(promptBase, sceneRefmodItems())
       : promptBase;
     if (!prompt) throw new Error(`${sceneDisplayName(segment, sceneIndex)} needs a MiniMax H3 prompt.`);
     assertValidMiniMaxH3FinalPrompt(prompt, segment, mode, {
@@ -940,9 +949,8 @@ export function createVideoRender({
     }
 
     // The RefMod pipeline renders from saved RefMods, in scene order with their labels, and sends no reference images.
-    const refmodItems = refmodPipeline
-      ? miniMaxOrderedImageReferenceItemsForSegment(segment, mode).map((item) => item.refmod).filter(Boolean)
-      : [];
+    const refmodItems = refmodPipeline ? sceneRefmodItems() : [];
+    for (const warning of motionLengthWarnings(refmodItems, timelineSegmentDuration(segment))) toast(warning, true);
     if (refmodPipeline && !refmodItems.length) {
       throw new Error(`${sceneDisplayName(segment, sceneIndex)} needs at least one RefMod. Pick a RefMod on a Reference Builder card and map it to this scene.`);
     }
@@ -1094,6 +1102,10 @@ export function createVideoRender({
         steps: miniMaxSettings.steps,
         denoise: miniMaxSettings.denoise,
         ref_image_size: miniMaxSettings.ref_image_size,
+        // Sigma shift (ModelSamplingMiniMaxH3) for Single and 2 Pass. Pass 1 is also the single pass.
+        ...Object.fromEntries([1, 2].flatMap((pass) => ["enabled", "video", "audio"].map(
+          (field) => [`sigma_pass${pass}_${field}`, miniMaxSettings[`sigma_pass${pass}_${field}`]],
+        ))),
         two_pass_lora_name: miniMaxSettings.two_pass_lora_name,
         two_pass_lora_strength: miniMaxSettings.two_pass_lora_strength,
         final_width: twoPass ? outputFrame.width : undefined,
@@ -1118,6 +1130,8 @@ export function createVideoRender({
         te_speed_device: miniMaxSettings.two_pass_te_speed_device,
         final_resize_method: (twoPass || threePass) ? miniMaxSettings.two_pass_final_resize_method : undefined,
         output_crf: (twoPass || threePass) ? miniMaxSettings.two_pass_output_crf : undefined,
+        pass2_chunking: twoPass ? miniMaxSettings.pass2_chunking : undefined,
+        pass2_chunking_min_seconds: twoPass ? miniMaxSettings.pass2_chunking_min_seconds : undefined,
         three_pass_lightx_lora_name: miniMaxSettings.three_pass_lightx_lora_name,
         three_pass_lightx_lora_strength: miniMaxSettings.three_pass_lightx_lora_strength,
         pass1_steps: twoPass ? (requestedTwoPassSteps?.pass1 ?? miniMaxSettings.two_pass_pass1_steps) : threePass ? (requestedTwoPassSteps?.pass1 ?? miniMaxSettings.advanced_two_pass_pass1_steps) : miniMaxSettings.steps,
@@ -1162,6 +1176,7 @@ export function createVideoRender({
         sage_attention: miniMaxSettings.sage_attention,
         use_memory_efficient_sage_attention: miniMaxSettings.use_memory_efficient_sage_attention,
         enable_fp16_accumulation: miniMaxSettings.enable_fp16_accumulation,
+        use_dmad: miniMaxSettings.use_dmad,
         use_loras: miniMaxSettings.use_loras,
         lora_count: miniMaxSettings.lora_count,
         loras: miniMaxSettings.loras,
@@ -1410,7 +1425,12 @@ export function createVideoRender({
     }, 20 * 60 * 1000);
     state.finalVideoPath = data.final_video_path || "";
     // The overlays, when the project has any: the stitched video is rewritten with them on it, in place.
-    return applyOverlayAfterStitch(state, data, { progress, timelineOffset: options.timelineOffset, projectFolder: projectInput.value });
+    const overlaid = await applyOverlayAfterStitch(state, data, { progress, timelineOffset: options.timelineOffset, projectFolder: projectInput.value });
+    if (!stitchIsFullVideo(options)) return overlaid;
+    // The intro video and the thumbnail, when they are on, go in front of the finished video, in place. Only the full video gets them.
+    // The intro video is joined first and the thumbnail's one frame second, so that frame stays the first frame of the video.
+    const withIntro = await applyVideoIntroAfterStitch(state, overlaid, { progress, projectFolder: projectInput.value });
+    return applyThumbnailIntroAfterStitch(state, withIntro, { progress, projectFolder: projectInput.value });
   }
 
   async function runGemmaThenCreateSceneVideo() {
@@ -1765,7 +1785,7 @@ export function createVideoRender({
     const close = makeButton("Close");
     header.append(heading, close);
     const note = document.createElement("div");
-    note.textContent = "Creates a preview video from already-rendered scene videos. Inserts are included automatically. This does not run Gemma, create images, or render new videos.";
+    bindLlmText(note, "textContent", "Creates a preview video from already-rendered scene videos. Inserts are included automatically. This does not run Gemma, create images, or render new videos.");
     note.style.cssText = "font-size:12px;color:#cbd5e1;line-height:1.45;";
     const selectedCount = selectedBase.length;
     const selectedButton = makeButton(`Use Selected Scenes${selectedCount ? ` (${selectedCount})` : ""}`, "primary");

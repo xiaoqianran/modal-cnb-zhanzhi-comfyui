@@ -16,10 +16,66 @@ export function setWidgetValue(node, name, value) {
   app.graph?.setDirtyCanvas?.(true, true);
 }
 
+// Labels and messages are written with "Gemma", the first LLM Runner. The LLM Runner (llm_runner.mjs) registers how to show them for
+// the runner that is selected (LM Studio, LLM API, Qwen Local ...); until it does, text is shown as written.
+let llmTextTransform = (text) => text;
+// Elements whose text names the runner, so refreshLlmText() can rewrite them when another runner is selected.
+const llmBoundText = new Set();
+const llmBoundByElement = new WeakMap();
+const LLM_BOUND_TEXT_LIMIT = 2000;
+
+export function setLlmTextTransform(transform) {
+  llmTextTransform = typeof transform === "function" ? transform : (text) => text;
+}
+
+// `text` as it should read for the selected runner. Anything without "Gemma" (or not a string) is returned as it is.
+export function llmText(text) {
+  return typeof text === "string" && text.includes("Gemma") ? llmTextTransform(text) : text;
+}
+
+// Set `element[property]` (textContent, title, placeholder ...) to `template` as it reads for the selected runner, and keep it
+// in step when the runner changes. `template` is the "Gemma" wording.
+export function bindLlmText(element, property, template) {
+  if (!element) return element;
+  const applied = llmText(template);
+  element[property] = applied;
+  const byProperty = llmBoundByElement.get(element) || {};
+  const known = byProperty[property];
+  if (known) {
+    // The same element and property again (a busy label, then the label back): one entry, with the newest wording.
+    known.template = template;
+    known.applied = applied;
+    return element;
+  }
+  if (typeof template !== "string" || !template.includes("Gemma")) return element;
+  if (llmBoundText.size >= LLM_BOUND_TEXT_LIMIT) {
+    for (const entry of llmBoundText) if (!entry.element.deref()) llmBoundText.delete(entry);
+  }
+  const entry = { element: new WeakRef(element), property, template, applied };
+  byProperty[property] = entry;
+  llmBoundByElement.set(element, byProperty);
+  llmBoundText.add(entry);
+  return element;
+}
+
+// Call after the selected runner changed. An element whose text was changed by something else since (a busy label, say) is left alone.
+export function refreshLlmText() {
+  for (const entry of llmBoundText) {
+    const element = entry.element.deref();
+    if (!element) {
+      llmBoundText.delete(entry);
+      continue;
+    }
+    if (element[entry.property] !== entry.applied) continue;
+    entry.applied = llmText(entry.template);
+    element[entry.property] = entry.applied;
+  }
+}
+
 export function makeButton(label, kind = "neutral") {
   const button = document.createElement("button");
   button.type = "button";
-  button.textContent = label;
+  bindLlmText(button, "textContent", label);
   button.style.cssText = `
     border: 1px solid ${kind === "primary" ? "#0891b2" : "#3f3f46"};
     border-radius: 6px;
@@ -43,10 +99,12 @@ export const COMPACT_TOOLBAR_ICONS = {
   auto: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m7 5 2 4 2-4 2 4 2-4 2 4 2-4"/><path d="M8 13h4"/><path d="M10 11v4"/><path d="M17 12v4"/><path d="M15 14h4"/>',
   story: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v16"/><path d="M16 4v16"/><path d="M3 9h5"/><path d="M16 15h5"/>',
   reference: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m5 18 4-4 3 3 2-2 5 3"/>',
+  thumbnail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3Z"/><path d="M3 16h4"/>',
   mapping: '<circle cx="5" cy="12" r="2"/><circle cx="12" cy="5" r="2"/><circle cx="19" cy="12" r="2"/><circle cx="12" cy="19" r="2"/><path d="m6.5 10.5 4-4"/><path d="m13.5 6.5 4 4"/><path d="m17.5 13.5-4 4"/><path d="m10.5 17.5-4-4"/>',
   brain: '<path d="M9.5 4A3.5 3.5 0 0 0 6 7.5v.2A3.5 3.5 0 0 0 4 11v2a3.5 3.5 0 0 0 2 3.2v.3A3.5 3.5 0 0 0 9.5 20H11V4Z"/><path d="M14.5 4A3.5 3.5 0 0 1 18 7.5v.2a3.5 3.5 0 0 1 2 3.3v2a3.5 3.5 0 0 1-2 3.2v.3a3.5 3.5 0 0 1-3.5 3.5H13V4Z"/><path d="M8 9h3"/><path d="M13 14h3"/>',
   prompt: '<path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4Z"/><path d="M8 9h8"/><path d="M8 13h5"/>',
   download: '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>',
+  restart: '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/>',
   memory: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/>',
   fullscreen: '<path d="M8 3H3v5"/><path d="m3 3 6 6"/><path d="M16 3h5v5"/><path d="m21 3-6 6"/><path d="M8 21H3v-5"/><path d="m3 21 6-6"/><path d="M16 21h5v-5"/><path d="m21 21-6-6"/>',
   restore: '<path d="M8 3H3v5"/><path d="m3 3 6 6"/><path d="M16 3h5v5"/><path d="m21 3-6 6"/><path d="M8 21H3v-5"/><path d="m3 21 6-6"/><path d="M16 21h5v-5"/><path d="m21 21-6-6"/>',
@@ -453,6 +511,7 @@ export function makeSubTabs(tabs = [], { modelSelectionLabel = "" } = {}) {
 }
 
 export function toast(message, isError = false) {
+  message = llmText(message);
   if (isError) reportProjectError(message, { component: "Video Builder Toast" });
   window.dispatchEvent(new CustomEvent("vrgdg:builder-toast", {
     detail: { message: String(message || ""), isError: Boolean(isError) },

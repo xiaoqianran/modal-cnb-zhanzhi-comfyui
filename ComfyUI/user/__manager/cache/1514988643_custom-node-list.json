@@ -14198,17 +14198,6 @@
             "title": "ComfyUI-RTX-Remix"
         },
         {
-            "author": "toxicwind",
-            "description": "Text Randomization and Formatting, JSON Extraction and Processing, SD3 Resolution Solver",
-            "files": [
-                "https://github.com/toxicwind/ComfyUI-TTools"
-            ],
-            "id": "ttools",
-            "install_type": "git-clone",
-            "reference": "https://github.com/toxicwind/ComfyUI-TTools",
-            "title": "TTools for ComfyUI"
-        },
-        {
             "author": "Yanick112",
             "description": "This project converts raster images into SVG format using the [a/VTracer](https://github.com/visioncortex/vtracer) library. It's a handy tool for designers and developers who need to work with vector graphics programmatically.",
             "files": [
@@ -31606,16 +31595,6 @@
         },
         {
             "author": "wasilone11",
-            "description": "This custom node allows you to perform audio-video lip synchronization inside ComfyUI using a simple interface.",
-            "files": [
-                "https://github.com/wasilone11/comfyui-sync-lipsync-node"
-            ],
-            "install_type": "git-clone",
-            "reference": "https://github.com/wasilone11/comfyui-sync-lipsync-node",
-            "title": "ComfyUI Sync Lipsync Node"
-        },
-        {
-            "author": "wasilone11",
             "description": "This custom node allows you to generate personalized video messages (PVM) using audio, video, and multilingual text prompts inside ComfyUI.",
             "files": [
                 "https://github.com/wasilone11/comfyui-pvm-node"
@@ -39861,16 +39840,6 @@
             "title": "comfyui-PD_comfy-api-node"
         },
         {
-            "author": "StarIICraft",
-            "description": "Logic control node with 5 universal input ports that checks connections in reverse priority order and outputs the index of the first valid active input, with support for muted nodes and any data type.",
-            "files": [
-                "https://github.com/StarIICraft/ComfyUI-Simple-Selector"
-            ],
-            "install_type": "git-clone",
-            "reference": "https://github.com/StarIICraft/ComfyUI-Simple-Selector",
-            "title": "ComfyUI-Simple-Selector"
-        },
-        {
             "author": "wwzhifeng",
             "description": "Custom ComfyUI node that expands structured JSON text into standard prompts for use with models like Gemini, Flux, OpenAI, and Sora. (Description by CC)",
             "files": [
@@ -40224,16 +40193,6 @@
             "title": "Nynxz H3"
         },
         {
-            "author": "huygiatrng",
-            "description": "Advanced face swapping for ComfyUI with local ONNX inference - no API required!",
-            "files": [
-                "https://github.com/huygiatrng/Facefusion_comfyui"
-            ],
-            "install_type": "git-clone",
-            "reference": "https://github.com/huygiatrng/Facefusion_comfyui",
-            "title": "Facefusion_comfyui"
-        },
-        {
             "author": "obvirm",
             "description": "A custom node for ComfyUI that provides advanced transcription, alignment, and diarization capabilities using the WhisperX library.",
             "files": [
@@ -40416,16 +40375,6 @@
             "install_type": "git-clone",
             "reference": "https://github.com/supElement/ComfyUI_Element_easy",
             "title": "ComfyUI_Element_easy"
-        },
-        {
-            "author": "Zeknes",
-            "description": "Custom ComfyUI node providing unified access to multiple Large Language Models including OpenAI-compatible APIs and local Ollama instances with image support.",
-            "files": [
-                "https://github.com/Zeknes/Comfyui-LLM-Chat"
-            ],
-            "install_type": "git-clone",
-            "reference": "https://github.com/Zeknes/Comfyui-LLM-Chat",
-            "title": "Comfyui-LLM-Chat"
         },
         {
             "author": "xiaoshengyvlin",
@@ -42687,16 +42636,6 @@
             "install_type": "git-clone",
             "reference": "https://github.com/soulctcher/TetriNode",
             "title": "TetriNode"
-        },
-        {
-            "author": "latentastronaut",
-            "description": "ComfyUI nodes for batch processing, loops, and iteration workflows",
-            "files": [
-                "https://github.com/latentastronaut/comfyui-latent-astronaut-suite"
-            ],
-            "install_type": "git-clone",
-            "reference": "https://github.com/latentastronaut/comfyui-latent-astronaut-suite",
-            "title": "comfyui-latent-astronaut-suite"
         },
         {
             "author": "d3cker",
@@ -48910,16 +48849,6 @@
         },
         {
             "author": "IA-gyz",
-            "description": "Magik Clone Output",
-            "files": [
-                "https://github.com/IA-gyz/comfyui-magik-clone-output"
-            ],
-            "install_type": "git-clone",
-            "reference": "https://github.com/IA-gyz/comfyui-magik-clone-output",
-            "title": "Magik Clone Output"
-        },
-        {
-            "author": "IA-gyz",
             "description": "Magik Color Correct",
             "files": [
                 "https://github.com/IA-gyz/comfyui-magik-color-correct"
@@ -48950,16 +48879,6 @@
         },
         {
             "author": "IA-gyz",
-            "description": "Magik Booleangate",
-            "files": [
-                "https://github.com/IA-gyz/comfyui-magik-booleangate"
-            ],
-            "install_type": "git-clone",
-            "reference": "https://github.com/IA-gyz/comfyui-magik-booleangate",
-            "title": "Magik Booleangate"
-        },
-        {
-            "author": "IA-gyz",
             "description": "Magik Delay",
             "files": [
                 "https://github.com/IA-gyz/comfyui-magik-delay"
@@ -48977,16 +48896,6 @@
             "install_type": "git-clone",
             "reference": "https://github.com/IA-gyz/comfyui-magik-color-postpro",
             "title": "Magik Color Postpro"
-        },
-        {
-            "author": "IA-gyz",
-            "description": "Magik Basic Nodes",
-            "files": [
-                "https://github.com/IA-gyz/comfyui-magik-basic-nodes"
-            ],
-            "install_type": "git-clone",
-            "reference": "https://github.com/IA-gyz/comfyui-magik-basic-nodes",
-            "title": "Magik Basic Nodes"
         },
         {
             "author": "hassan-mb",
@@ -51366,16 +51275,6 @@
             "title": "open-pose-rotator"
         },
         {
-            "author": "evanscho",
-            "description": "A collection of custom nodes for ComfyUI",
-            "files": [
-                "https://github.com/evanscho/ComfyUI-advanced-mask-nodes"
-            ],
-            "install_type": "git-clone",
-            "reference": "https://github.com/evanscho/ComfyUI-advanced-mask-nodes",
-            "title": "Advanced Mask Nodes"
-        },
-        {
             "author": "initialb-util",
             "description": "ComfyUI Custom Node Package with Logic Nodes, Sigma Utilities, Text Tools, and Image Collage",
             "files": [
@@ -52503,16 +52402,6 @@
             "install_type": "git-clone",
             "reference": "https://github.com/haranesh/comfyui-s3-connector",
             "title": "S3 Connector"
-        },
-        {
-            "author": "Herony82",
-            "description": "TrackedPoseAndFaceDetection - PoseAndFaceDetection con selezione manuale dei punti di tracking e optical flow (Lucas-Kanade). Richiede ComfyUI-WanAnimatePreprocess.",
-            "files": [
-                "https://github.com/Herony82/ComfyUI-WanAnimatePreprocess-track"
-            ],
-            "install_type": "git-clone",
-            "reference": "https://github.com/Herony82/ComfyUI-WanAnimatePreprocess-track",
-            "title": "WanAnimatePreprocess Track"
         },
         {
             "author": "hiroki-abe-58",
@@ -54535,7 +54424,7 @@
         },
         {
             "author": "Moon-NE",
-            "description": "Text utilities and NTD11 video mosaic nodes. Includes weighted random prompts, text concatenation, a video file picker, folder batch processing, and audio preservation. Video detection requires an NVIDIA CUDA GPU.",
+            "description": "Text utilities and NTD11 mosaic nodes for single videos, video folders, and still-image folders. Videos preserve audio and support optional SAM2 contour tracking. Images are saved as PNG with transparency. Detection requires an NVIDIA CUDA GPU.",
             "files": [
                 "https://github.com/Moon-NE/MoonNe_Nodes"
             ],
@@ -55368,16 +55257,6 @@
             "install_type": "git-clone",
             "reference": "https://github.com/andy-ratsirarson/ComfyUI_ExternalAPI",
             "title": "ComfyUI_ExternalAPI"
-        },
-        {
-            "author": "Ave-Mollan",
-            "description": "ComfyUI custom nodes for CivitAI cloud image generation via API",
-            "files": [
-                "https://github.com/Ave-Mollan/CivitAI-SDK-API-nodes-for-ComfyUI"
-            ],
-            "install_type": "git-clone",
-            "reference": "https://github.com/Ave-Mollan/CivitAI-SDK-API-nodes-for-ComfyUI",
-            "title": "civitai-sdk-api-nodes-for-comfyui"
         },
         {
             "author": "stratopause-lsc",
@@ -57231,13 +57110,13 @@
         },
         {
             "author": "alphaziod",
-            "description": "Saya Comfy Couple+ is a modified Comfy Couple node for ComfyUI made for cleaner solo, duo, and dual-character workflows with better control over prompts, masks, and IPAdapter routing.",
+            "description": "Separate MAIN scene / ACTION / P1 / P2 prompts for each character, in couple or solo mode, with no changes to the ComfyUI core.",
             "files": [
-                "https://github.com/alphaziod/saya-comfy-couple-plus"
+                "https://github.com/alphaziod/saya-studio-x-couple"
             ],
             "install_type": "git-clone",
-            "reference": "https://github.com/alphaziod/saya-comfy-couple-plus",
-            "title": "saya-comfy-couple-plus"
+            "reference": "https://github.com/alphaziod/saya-studio-x-couple",
+            "title": "Saya Couple"
         },
         {
             "author": "andreyvagner74-art",
@@ -59031,16 +58910,6 @@
             "title": "ComfyUI-UniversalRemove"
         },
         {
-            "author": "isam2024",
-            "description": "Intentionally degrade Flux dev.1's prompt adherence to recreate the loose, random, *hallucinatory* feel of SD1.5 / SDXL.",
-            "files": [
-                "https://github.com/isam2024/ComfyUI-FluxHallucinate"
-            ],
-            "install_type": "git-clone",
-            "reference": "https://github.com/isam2024/ComfyUI-FluxHallucinate",
-            "title": "ComfyUI-FluxHallucinate"
-        },
-        {
             "author": "Tulut114",
             "description": "A suite of custom nodes for ComfyUI specifically designed to assist Anima models in repairing the loss of details in full-body shots caused by insufficient pixel resolution.",
             "files": [
@@ -60558,94 +60427,6 @@
             "title": "ComfyUI-ReShot"
         },
         {
-            "author": "hanshs474",
-            "description": "Generate and edit images through the kavel.ai API. Works without an API key on the free tier; add a key to use your account's models (Nano Banana 2, GPT Image 2, Seedream).",
-            "files": [
-                "https://github.com/hanshs474/ComfyUI-Kavel"
-            ],
-            "id": "comfyui-kavel",
-            "install_type": "git-clone",
-            "reference": "https://github.com/hanshs474/ComfyUI-Kavel",
-            "title": "ComfyUI-Kavel"
-        },
-        {
-            "author": "hanshs474",
-            "description": "Generate and edit images and animate them into video through the SayMaker API (Veo 3.1, Kling 3.0, Seedance 2.0, Nano Banana 2, GPT Image 2.5). No local GPU; needs a SayMaker API key.",
-            "files": [
-                "https://github.com/hanshs474/ComfyUI-SayMaker"
-            ],
-            "id": "comfyui-saymaker",
-            "install_type": "git-clone",
-            "reference": "https://github.com/hanshs474/ComfyUI-SayMaker",
-            "title": "ComfyUI-SayMaker"
-        },
-        {
-            "author": "hanshs474",
-            "description": "Seedance 2.5 text to video and image to video through the emaki API (Seedance 2.0, MiniMax H3, Veo 3.1 and Nano Banana 2 for first frames too). No local GPU; needs an emaki API key.",
-            "files": [
-                "https://github.com/hanshs474/ComfyUI-emaki"
-            ],
-            "id": "comfyui-emaki",
-            "install_type": "git-clone",
-            "reference": "https://github.com/hanshs474/ComfyUI-emaki",
-            "title": "ComfyUI-emaki"
-        },
-        {
-            "author": "hanshs474",
-            "description": "Generate and edit images through the Veida AI API. Works without an API key on the free tier; add a key to use your account's models (GPT Image 2.5, GPT Image 2, Nano Banana 2, Seedream 5.0).",
-            "files": [
-                "https://github.com/hanshs474/ComfyUI-Veida"
-            ],
-            "id": "comfyui-veida",
-            "install_type": "git-clone",
-            "reference": "https://github.com/hanshs474/ComfyUI-Veida",
-            "title": "ComfyUI-Veida"
-        },
-        {
-            "author": "hanshs474",
-            "description": "Text to video and image to video with sound (MiniMax H3) through the Free Image to Video API: connect any IMAGE as the first frame or leave it empty for text to video; the MP4 is saved to the output folder. No local GPU; needs a Free Image to Video API key.",
-            "files": [
-                "https://github.com/hanshs474/ComfyUI-FreeImageToVideo"
-            ],
-            "id": "comfyui-freeimagetovideo",
-            "install_type": "git-clone",
-            "reference": "https://github.com/hanshs474/ComfyUI-FreeImageToVideo",
-            "title": "ComfyUI-FreeImageToVideo"
-        },
-        {
-            "author": "hanshs474",
-            "description": "Text to animated GIF through the AI GIF Maker API (native GIF generation, not a converted video). Outputs every frame as an IMAGE batch plus the saved .gif. No local GPU; needs an AI GIF Maker API key.",
-            "files": [
-                "https://github.com/hanshs474/ComfyUI-aigifmaker"
-            ],
-            "id": "comfyui-aigifmaker",
-            "install_type": "git-clone",
-            "reference": "https://github.com/hanshs474/ComfyUI-aigifmaker",
-            "title": "ComfyUI-aigifmaker"
-        },
-        {
-            "author": "hanshs474",
-            "description": "Text to video and photo to video with sound via Movoa (movoa.ai). Standard library only; requires a Movoa API key.",
-            "files": [
-                "https://github.com/hanshs474/ComfyUI-movoa"
-            ],
-            "id": "comfyui-movoa",
-            "install_type": "git-clone",
-            "reference": "https://github.com/hanshs474/ComfyUI-movoa",
-            "title": "ComfyUI-movoa"
-        },
-        {
-            "author": "hanshs474",
-            "description": "AI birthday video generator from a single photo: they pop champagne on a park bench, blow out a Scorpio cake, or light a crown cake at the car window. Generate 12s 720p vertical birthday clips on Seedance 2 Mini via https://aibirthdayvideogenerator.com/.",
-            "files": [
-                "https://github.com/hanshs474/ComfyUI-abvg"
-            ],
-            "id": "comfyui-abvg",
-            "install_type": "git-clone",
-            "reference": "https://github.com/hanshs474/ComfyUI-abvg",
-            "title": "ComfyUI-abvg"
-        },
-        {
             "author": "lostmywind",
             "description": "Check any workflow for the custom nodes and model files your install is missing. Adds a sidebar panel and a node that diff a workflow against the node types and model files you actually have, with HuggingFace/CivitAI search links for every missing model.",
             "files": [
@@ -60860,6 +60641,16 @@
             "install_type": "git-clone",
             "reference": "https://github.com/ukr8b3g-cmyk/ComfyUI-PLaMo-Prompt-Translator",
             "title": "PLaMo Prompt Translator"
+        },
+        {
+            "author": "ukr8b3g-cmyk",
+            "description": "Create character sheets in ComfyUI with Anima, using prompt text or local image tags. Generate up to 13 independent views with editable prompts and assemble them into a sheet.",
+            "files": [
+                "https://github.com/ukr8b3g-cmyk/Anima-Character-Sheet-Designer"
+            ],
+            "install_type": "git-clone",
+            "reference": "https://github.com/ukr8b3g-cmyk/Anima-Character-Sheet-Designer",
+            "title": "Anima Character Sheet Designer"
         },
         {
             "author": "D33MO",
@@ -61617,6 +61408,26 @@
             "title": "BSAI-ComfyUI_Contextual-Series"
         },
         {
+            "author": "BSAI",
+            "description": "Complete film production toolkit for MiniMax H3: asset library, storyboard clip management, subtitle rendering, media combining, and contextual frame extraction",
+            "files": [
+                "https://github.com/xm6018924/BSAI-ComfyUI-H3-Film-Factory"
+            ],
+            "install_type": "git-clone",
+            "reference": "https://github.com/xm6018924/BSAI-ComfyUI-H3-Film-Factory",
+            "title": "BSAI-ComfyUI-H3-Film-Factory"
+        },
+        {
+            "author": "BSAI",
+            "description": "BSAI Premiere Pro - Timeline-based video editing node for ComfyUI with auto-import, transitions, trim, audio replacement, and ffmpeg merge",
+            "files": [
+                "https://github.com/xm6018924/BSAI_Premiere_Pro"
+            ],
+            "install_type": "git-clone",
+            "reference": "https://github.com/xm6018924/BSAI_Premiere_Pro",
+            "title": "BSAI_Premiere_Pro"
+        },
+        {
             "author": "Strix-3D",
             "description": "NVIDIA DLSS 5 Neural Rendering and RTX Upscaling for ComfyUI.",
             "files": [
@@ -61923,7 +61734,205 @@
             "id": "ace-suno",
             "install_type": "git-clone",
             "reference": "https://github.com/AceDataCloud/SunoComfyUI",
-            "title": "Suno by Ace Data Cloud"
+            "title": "Suno"
+        },
+        {
+            "author": "AceDataCloud",
+            "description": "List chat model IDs and send chat messages from a ComfyUI workflow. Requires an Ace Data Cloud API key. Chat requests are metered.",
+            "files": [
+                "https://github.com/AceDataCloud/AceChatComfyUI"
+            ],
+            "id": "ace-chat",
+            "install_type": "git-clone",
+            "reference": "https://github.com/AceDataCloud/AceChatComfyUI",
+            "title": "Ace Chat"
+        },
+        {
+            "author": "AceDataCloud",
+            "description": "Analyze or transform a face in a supplied image. Requires an Ace Data Cloud API key. Image requests are metered.",
+            "files": [
+                "https://github.com/AceDataCloud/FaceTransformComfyUI"
+            ],
+            "id": "face-transform",
+            "install_type": "git-clone",
+            "reference": "https://github.com/AceDataCloud/FaceTransformComfyUI",
+            "title": "Face Transform"
+        },
+        {
+            "author": "AceDataCloud",
+            "description": "Generate speech with Fish Audio and retrieve the resulting audio. Requires an Ace Data Cloud API key. Generation is metered.",
+            "files": [
+                "https://github.com/AceDataCloud/FishAudioComfyUI"
+            ],
+            "id": "fish-audio",
+            "install_type": "git-clone",
+            "reference": "https://github.com/AceDataCloud/FishAudioComfyUI",
+            "title": "Fish Audio"
+        },
+        {
+            "author": "AceDataCloud",
+            "description": "Create images with FLUX through the hosted API. Requires an Ace Data Cloud API key. Generation is metered.",
+            "files": [
+                "https://github.com/AceDataCloud/FluxComfyUI"
+            ],
+            "id": "flux",
+            "install_type": "git-clone",
+            "reference": "https://github.com/AceDataCloud/FluxComfyUI",
+            "title": "Flux"
+        },
+        {
+            "author": "AceDataCloud",
+            "description": "Search Google from a workflow and return structured results. Requires an Ace Data Cloud API key. Searches are metered.",
+            "files": [
+                "https://github.com/AceDataCloud/GoogleSearchComfyUI"
+            ],
+            "id": "google-search",
+            "install_type": "git-clone",
+            "reference": "https://github.com/AceDataCloud/GoogleSearchComfyUI",
+            "title": "Google Search"
+        },
+        {
+            "author": "AceDataCloud",
+            "description": "Generate Grok videos and retrieve the result of a submitted task. Requires an Ace Data Cloud API key. Generation is metered.",
+            "files": [
+                "https://github.com/AceDataCloud/GrokComfyUI"
+            ],
+            "id": "grok",
+            "install_type": "git-clone",
+            "reference": "https://github.com/AceDataCloud/GrokComfyUI",
+            "title": "Grok"
+        },
+        {
+            "author": "AceDataCloud",
+            "description": "Generate and edit Happy Horse videos and retrieve the original task. Requires an Ace Data Cloud API key. Video requests are metered.",
+            "files": [
+                "https://github.com/AceDataCloud/HappyHorseComfyUI"
+            ],
+            "id": "happy-horse",
+            "install_type": "git-clone",
+            "reference": "https://github.com/AceDataCloud/HappyHorseComfyUI",
+            "title": "Happy Horse"
+        },
+        {
+            "author": "AceDataCloud",
+            "description": "Generate or edit Kling videos and retrieve task results. Requires an Ace Data Cloud API key. Video requests are metered.",
+            "files": [
+                "https://github.com/AceDataCloud/KlingComfyUI"
+            ],
+            "id": "kling",
+            "install_type": "git-clone",
+            "reference": "https://github.com/AceDataCloud/KlingComfyUI",
+            "title": "Kling"
+        },
+        {
+            "author": "AceDataCloud",
+            "description": "Generate Midjourney images and retrieve the original task. Requires an Ace Data Cloud API key. Generation is metered.",
+            "files": [
+                "https://github.com/AceDataCloud/MidjourneyComfyUI"
+            ],
+            "id": "midjourney",
+            "install_type": "git-clone",
+            "reference": "https://github.com/AceDataCloud/MidjourneyComfyUI",
+            "title": "Midjourney"
+        },
+        {
+            "author": "AceDataCloud",
+            "description": "Generate MiniMax H3 videos and retrieve task results. Requires an Ace Data Cloud API key. Generation is metered.",
+            "files": [
+                "https://github.com/AceDataCloud/MiniMaxH3ComfyUI"
+            ],
+            "id": "ace-minimax-h3",
+            "install_type": "git-clone",
+            "reference": "https://github.com/AceDataCloud/MiniMaxH3ComfyUI",
+            "title": "MiniMax H3"
+        },
+        {
+            "author": "AceDataCloud",
+            "description": "Generate or edit images with Nano Banana and load completed images. Requires an Ace Data Cloud API key. Image requests are metered.",
+            "files": [
+                "https://github.com/AceDataCloud/NanoBananaComfyUI"
+            ],
+            "id": "nano-banana",
+            "install_type": "git-clone",
+            "reference": "https://github.com/AceDataCloud/NanoBananaComfyUI",
+            "title": "Nano Banana"
+        },
+        {
+            "author": "AceDataCloud",
+            "description": "Generate or edit an image with Qwen Image. Requires an Ace Data Cloud API key. Image requests are metered.",
+            "files": [
+                "https://github.com/AceDataCloud/QwenImageComfyUI"
+            ],
+            "id": "qwen-image",
+            "install_type": "git-clone",
+            "reference": "https://github.com/AceDataCloud/QwenImageComfyUI",
+            "title": "Qwen Image"
+        },
+        {
+            "author": "AceDataCloud",
+            "description": "Generate a Seedance video and load the completed video from its task ID. Requires an Ace Data Cloud API key. Generation is metered.",
+            "files": [
+                "https://github.com/AceDataCloud/SeedanceComfyUI"
+            ],
+            "id": "ace-seedance",
+            "install_type": "git-clone",
+            "reference": "https://github.com/AceDataCloud/SeedanceComfyUI",
+            "title": "Seedance"
+        },
+        {
+            "author": "AceDataCloud",
+            "description": "Create, edit or decompose images with Seedream. Requires an Ace Data Cloud API key. Image requests are metered.",
+            "files": [
+                "https://github.com/AceDataCloud/SeedreamComfyUI"
+            ],
+            "id": "seedream",
+            "install_type": "git-clone",
+            "reference": "https://github.com/AceDataCloud/SeedreamComfyUI",
+            "title": "Seedream"
+        },
+        {
+            "author": "AceDataCloud",
+            "description": "Generate a Veo video and check its task status. Requires an Ace Data Cloud API key. Generation is metered.",
+            "files": [
+                "https://github.com/AceDataCloud/VeoComfyUI"
+            ],
+            "id": "veo",
+            "install_type": "git-clone",
+            "reference": "https://github.com/AceDataCloud/VeoComfyUI",
+            "title": "Veo"
+        },
+        {
+            "author": "AceDataCloud",
+            "description": "Generate Wan videos and retrieve task results. Requires an Ace Data Cloud API key. Generation is metered.",
+            "files": [
+                "https://github.com/AceDataCloud/WanComfyUI"
+            ],
+            "id": "wan",
+            "install_type": "git-clone",
+            "reference": "https://github.com/AceDataCloud/WanComfyUI",
+            "title": "Wan"
+        },
+        {
+            "author": "AceDataCloud",
+            "description": "Generate ACE Music songs and lyrics, import reference assets, and retrieve results by task ID. Requires an Ace Data Cloud API key. Generation and reference imports are metered.",
+            "files": [
+                "https://github.com/AceDataCloud/ACEMusicComfyUI"
+            ],
+            "id": "ace-acemusic",
+            "install_type": "git-clone",
+            "reference": "https://github.com/AceDataCloud/ACEMusicComfyUI",
+            "title": "ACE Music"
+        },
+        {
+            "author": "AceDataCloud",
+            "description": "Generate and edit images with GPT Image, retrieve task results, and load the resulting images in ComfyUI. Requires an Ace Data Cloud API key. Generation and editing are metered.",
+            "files": [
+                "https://github.com/AceDataCloud/GPTImageComfyUI"
+            ],
+            "id": "gpt-image",
+            "install_type": "git-clone",
+            "reference": "https://github.com/AceDataCloud/GPTImageComfyUI",
+            "title": "GPT Image"
         },
         {
             "author": "NotUsingGithub",
@@ -62525,14 +62534,14 @@
         },
         {
             "author": "Statite",
-            "description": "SpecAR: Training-free 2.04x-2.81x speedup on Krea Realtime 14B + Self-Forcing 1.3B (up to 23.1 FPS real-time on B200, 2.67x on H100) with lazy target KV caching and low-VRAM offload.",
+            "description": "StrideAR: Training-free 2.04x-2.81x speedup on Krea Realtime 14B + Self-Forcing 1.3B (up to 23.1 FPS real-time on B200, 2.67x on H100) with lazy target KV caching and low-VRAM offload.",
             "files": [
-                "https://github.com/statite-ai/ComfyUI-SpecAR"
+                "https://github.com/statite-ai/ComfyUI-StrideAR"
             ],
             "id": "comfyui-specar",
             "install_type": "git-clone",
-            "reference": "https://github.com/statite-ai/ComfyUI-SpecAR",
-            "title": "ComfyUI-SpecAR"
+            "reference": "https://github.com/statite-ai/ComfyUI-StrideAR",
+            "title": "ComfyUI-StrideAR"
         },
         {
             "author": "bi-toru-to",
@@ -62743,14 +62752,25 @@
         },
         {
             "author": "haryai",
-            "description": "Seedance 2.5 and Seedance 2.5 Flash video generation through the HaryAI API: text to video, first and last frame, reference images, sound. No BytePlus account needed.",
+            "description": "Superseded by HaryAI (comfyui-haryai), which has the same nodes plus chat. Seedance 2.5 video and Seedream / Nano Banana images through the HaryAI API: text to video, first and last frame, reference images, videos and audio, draft mode, text to image and edits. Needs a HaryAI API key in the node's api_key field; requests go to api.haryai.com.",
             "files": [
-                "https://github.com/sunsiyuan/seedance-comfyui"
+                "https://github.com/haryai-com/seedance-comfyui"
             ],
             "id": "seedance-comfyui",
             "install_type": "git-clone",
-            "reference": "https://github.com/sunsiyuan/seedance-comfyui",
+            "reference": "https://github.com/haryai-com/seedance-comfyui",
             "title": "Seedance 2.5 (HaryAI)"
+        },
+        {
+            "author": "haryai",
+            "description": "Nodes for HaryAI's models: Seedance video (text to video, first and last frame, reference images, videos and audio, draft mode), Seedream and Nano Banana images (text to image and edits), and DeepSeek chat for writing video prompts and storyboards in a workflow. Billed to a HaryAI balance; needs a HaryAI API key in each node's api_key field (saved in the workflow); requests go to api.haryai.com.",
+            "files": [
+                "https://github.com/haryai-com/comfyui-haryai"
+            ],
+            "id": "comfyui-haryai",
+            "install_type": "git-clone",
+            "reference": "https://github.com/haryai-com/comfyui-haryai",
+            "title": "HaryAI"
         },
         {
             "author": "zhulinyv",
@@ -62772,6 +62792,177 @@
             "install_type": "git-clone",
             "reference": "https://github.com/joykst96/comfyui-kludge",
             "title": "kludge"
+        },
+        {
+            "author": "Zrn59",
+            "description": "Fork of city96/ComfyUI-GGUF with the same node IDs: all 35 ggml quant types dequantized in torch on the GPU (IQ1/IQ2/IQ3, TQ, MXFP4, NVFP4), any diffusion architecture ComfyUI detects, more text encoders (Gemma 2, Qwen2, Mistral 3, Qwen3-VL incl. 32B, the Gemma 4 encoder of LTX-2.5), and models bigger than RAM kept memory-mapped. Disable the original ComfyUI-GGUF first: both register the same node names.",
+            "files": [
+                "https://github.com/Zrn59/ComfyUI-GGUF-Next"
+            ],
+            "id": "comfyui-gguf-next",
+            "install_type": "git-clone",
+            "reference": "https://github.com/Zrn59/ComfyUI-GGUF-Next",
+            "title": "ComfyUI-GGUF-Next"
+        },
+        {
+            "author": "2867297362mjb-sketch",
+            "description": "A chat node for the TeamoRouter API: write or expand prompts, caption an input image with a vision model, or translate text with Claude, GPT, Gemini, DeepSeek, GLM, Kimi or Qwen through one OpenAI-compatible API key. You need your own TeamoRouter API key and prepaid balance. No extra dependencies.",
+            "files": [
+                "https://github.com/2867297362mjb-sketch/comfyui-teamorouter"
+            ],
+            "install_type": "git-clone",
+            "reference": "https://github.com/2867297362mjb-sketch/comfyui-teamorouter",
+            "title": "comfyui-teamorouter"
+        },
+        {
+            "author": "alaintural",
+            "description": "SyncTileRefine takes a MiniMax H3 video to 1080p, 2K or 4K on one 24 GB card. Overlapping tiles are blended in latent space after every sampling step, so the result has no seams. A ready workflow is included.",
+            "files": [
+                "https://github.com/alaintural/synctile-h3"
+            ],
+            "id": "synctile-h3",
+            "install_type": "git-clone",
+            "reference": "https://github.com/alaintural/synctile-h3",
+            "title": "SyncTile for MiniMax H3"
+        },
+        {
+            "author": "bewizsky",
+            "description": "Find misspelled text in photos and AI-generated images with Gemini, then use an image-editing workflow to fix localized text and review spelling and style. Includes check-only and SenseNova U1.6 examples.",
+            "files": [
+                "https://github.com/bewizsky/eyes4ai-text-repair"
+            ],
+            "install_type": "git-clone",
+            "reference": "https://github.com/bewizsky/eyes4ai-text-repair",
+            "title": "Eyes4AI Text Repair"
+        },
+        {
+            "author": "Raykosan (RaykoStudio)",
+            "description": "Workflow Preset Manager and Interface Settings Backup for ComfyUI.",
+            "files": [
+                "https://github.com/Raykosan/ComfyUI-RS_WorkspaceManager"
+            ],
+            "install_type": "git-clone",
+            "reference": "https://github.com/Raykosan/ComfyUI-RS_WorkspaceManager",
+            "title": "ComfyUI-RS_WorkspaceManager"
+        },
+        {
+            "author": "assetfeed",
+            "description": "Nodes for the AssetFeed API: AssetFeed OCR reads the text in an image, and AssetFeed AI Text Check estimates the AI-written share of an English text. Needs an ASSETFEED_API_KEY environment variable; images and text are sent to api.assetfeed.com; data handling is in the README.",
+            "files": [
+                "https://github.com/assetfeed/comfyui-assetfeed"
+            ],
+            "install_type": "git-clone",
+            "reference": "https://github.com/assetfeed/comfyui-assetfeed",
+            "title": "AssetFeed"
+        },
+        {
+            "author": "Orange-3DV-Team",
+            "description": "End-to-end 4-step video background replacement with text (Task A), background image (Task B), or edited-keyframe (Task C) guidance based on Wan2.2 and Qwen3-VL (Linux/CUDA). Uses native VIDEO ports and supports resident, --offload-dit, and --low-vram (24 GB VRAM) modes.",
+            "files": [
+                "https://github.com/Orange-3DV-Team/MoBack"
+            ],
+            "id": "moback-turbo",
+            "install_type": "git-clone",
+            "reference": "https://github.com/Orange-3DV-Team/MoBack",
+            "title": "MoBack-Turbo"
+        },
+        {
+            "author": "Valentin Klein",
+            "description": "ValiTools node collection: VSmartPrompt (Dynamic Prompts with a rich-text editor, reusable variables, switcher conditions, chaining inputs and post-run selection highlighting), VFileRandom (no-repeat random image loader), VRandomSelector (lazy random passthrough of N same-type inputs) and VWaitForVRAM (hold execution until enough VRAM is free).",
+            "files": [
+                "https://github.com/vangel76/comfyui-ValiTools"
+            ],
+            "install_type": "git-clone",
+            "reference": "https://github.com/vangel76/comfyui-ValiTools",
+            "title": "ValiTools"
+        },
+        {
+            "author": "kama0630-cmyk",
+            "description": "All-in-one ComfyUI custom nodes and workflows for Krea 2: Multi-Character Reference (Face/Outfit separation + Identity Edit V2), 4-Mode Character Factory, 4-Stage Fast Preview & Polish Studio Controllers, and non-destructive V2 RoPE runtime patch.",
+            "files": [
+                "https://github.com/kama0630-cmyk/ComfyUI-Krea2-Studio-Pack"
+            ],
+            "id": "krea2-studio-pack",
+            "install_type": "git-clone",
+            "reference": "https://github.com/kama0630-cmyk/ComfyUI-Krea2-Studio-Pack",
+            "title": "Krea 2 Studio Pack (Multi-Character & Factory)"
+        },
+        {
+            "author": "kama0630-cmyk",
+            "description": "All-in-one ComfyUI custom nodes and workflow for SDXL: 4-Stage Fast Preview & Polish Switch, 5-part selective SAM detailers, 1.5x refiner & quality finisher, and optional zero-overhead Fooocus 4-in-1 controls.",
+            "files": [
+                "https://github.com/kama0630-cmyk/ComfyUI-SDXL-Pro-Studio"
+            ],
+            "id": "sdxl-pro-studio",
+            "install_type": "git-clone",
+            "reference": "https://github.com/kama0630-cmyk/ComfyUI-SDXL-Pro-Studio",
+            "title": "SDXL Pro Studio (Fast Preview, Polish & Fooocus Controls)"
+        },
+        {
+            "author": "kama0630-cmyk",
+            "description": "All-in-one ComfyUI custom nodes and workflows (safetensors & GGUF) for FLUX.1: 4-Stage Fast Preview & Polish Switch, 16-channel resolution presets, Flow-Matching Detail Daemon, 5-part selective SAM detailers, 1.5x refiner & quality finisher, and built-in VRAM cleanup.",
+            "files": [
+                "https://github.com/kama0630-cmyk/ComfyUI-FLUX-Pro-Studio"
+            ],
+            "id": "flux-pro-studio",
+            "install_type": "git-clone",
+            "reference": "https://github.com/kama0630-cmyk/ComfyUI-FLUX-Pro-Studio",
+            "title": "FLUX Pro Studio (Fast Preview, Polish & Detail Daemon)"
+        },
+        {
+            "author": "kama0630-cmyk",
+            "description": "All-in-one ComfyUI custom nodes and workflows (safetensors & GGUF) for Z-Image: 4-Stage Fast Preview & Polish Switch, 16-channel resolution presets, AuraFlow Flow-Matching Detail Daemon, 5-part selective SAM detailers, 1.5x refiner & quality finisher, and built-in VRAM cleanup.",
+            "files": [
+                "https://github.com/kama0630-cmyk/ComfyUI-Z-Image-Pro-Studio"
+            ],
+            "id": "z-image-pro-studio",
+            "install_type": "git-clone",
+            "reference": "https://github.com/kama0630-cmyk/ComfyUI-Z-Image-Pro-Studio",
+            "title": "Z-Image Pro Studio (Fast Preview, Polish & Detail Daemon)"
+        },
+        {
+            "author": "kama0630-cmyk",
+            "description": "All-in-one ComfyUI custom nodes and unified workflow for Wan 2.2 5B: aspect-ratio auto-sizing (4n+1 frames), lazy Standard TI2V / FunControl mode router, temporal MKL color matching, 3-stage preview-to-2x-48fps polish pipeline, and SageAttention safe fallback.",
+            "files": [
+                "https://github.com/kama0630-cmyk/ComfyUI-Wan22-5B-Video-Studio"
+            ],
+            "id": "wan22-5b-video-studio",
+            "install_type": "git-clone",
+            "reference": "https://github.com/kama0630-cmyk/ComfyUI-Wan22-5B-Video-Studio",
+            "title": "Wan 2.2 5B Video Studio (Auto-Ratio TI2V, FunControl & 3-Stage Polish)"
+        },
+        {
+            "author": "GenMagic",
+            "description": "Five ComfyUI nodes (GenMagicImage, GenMagicVideo, GenMagicSpeech, GenMagicMusic, GenMagicText) calling 450+ AI models (Veo 3.1, Seedance, Wan 3.0, Nano Banana, GPT Image, FLUX, Lyria 3, Claude, GPT) with one pay-as-you-go GENMAGIC_API_KEY. Supports image-to-image and image-to-video; requests are sent to genmagic.co/api/v1.",
+            "files": [
+                "https://github.com/yumaheymans/comfyui-genmagic"
+            ],
+            "id": "genmagic",
+            "install_type": "git-clone",
+            "reference": "https://github.com/yumaheymans/comfyui-genmagic",
+            "title": "GenMagic (450+ AI Models: Image, Video, Speech, Music & Text)"
+        },
+        {
+            "author": "Giky API",
+            "description": "Filter saved public https://gikyapi.com/ catalog JSON for image and video model prices. Optional live lookup may return HTTP 403 in some environments. No API key, generation, or extra dependencies.",
+            "files": [
+                "https://github.com/shisan12323/giky-api-comfyui-catalog"
+            ],
+            "id": "giky-api-comfyui-catalog",
+            "install_type": "git-clone",
+            "reference": "https://github.com/shisan12323/giky-api-comfyui-catalog",
+            "title": "Giky API Catalog Pricing"
+        },
+        {
+            "author": "Fablun",
+            "description": "Official ComfyUI custom nodes for Fablun AI Video & Image API: H3 Pro Object & Character Video Swap ($0.025/s), H3 Max, MAGI-2, Seedance 2.5, Kling 4.0, Veo 3.1, FLUX 3, GPT Image 2, video frame extraction, and zero-cost USD quoting.",
+            "files": [
+                "https://github.com/Crimson-Pass/ComfyUI-Fablun"
+            ],
+            "id": "comfyui-fablun",
+            "install_type": "git-clone",
+            "reference": "https://github.com/Crimson-Pass/ComfyUI-Fablun",
+            "title": "Fablun AI Video & Image (H3 Pro Swap)"
         },
         {
             "author": "ntdviet",

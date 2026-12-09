@@ -7,7 +7,7 @@
  */
 
 import { app } from "../../../scripts/app.js";
-import { STANDALONE_STYLES } from "./standalone_theme.mjs?v=1795000443103";
+import { STANDALONE_STYLES } from "./standalone_theme.mjs?v=1796576669385";
 
 export const UNICANVAS_STANDALONE_STORAGE_KEY = "vnccs-unicanvas-standalone";
 
@@ -386,6 +386,7 @@ function handleUniCanvasHistoryKeyDown(event) {
   if (isUniCanvasTextTarget(event)) {
     // A focused text field keeps its native editing and undo; ComfyUI still
     // never sees the key.
+    widget.handleBboxSizeKey?.(event);
     event.stopImmediatePropagation();
     return;
   }

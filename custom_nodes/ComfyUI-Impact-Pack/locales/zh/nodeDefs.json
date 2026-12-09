@@ -2529,7 +2529,7 @@
             },
             "seed_2nd_mode": {
                 "name": "第二种子模式",
-                "tooltip": "seed_2nd 的应用方式。 1) ignore: 不使用 seed_2nd。在仅基础采样阶段，seed 用作噪声种子；在区域采样阶段，不添加额外噪声，直接进行降噪。 2) 其他: 在仅基础采样阶段，seed 用作噪声种子；该阶段收尾至没有剩余噪声后，使用 seed_2nd 添加新噪声，再执行区域采样阶段。 a) fixed: 将 seed_2nd 原样用作附加噪声种子。 b) seed+seed_2nd: 将 seed+seed_2nd 的值用作附加噪声种子。 c) seed-seed_2nd: 将 seed-seed_2nd 的值用作附加噪声种子。 d) increment: 尚未实现。与 fixed 相同。 e) decrement: 尚未实现。与 fixed 相同。 f) randomize: 尚未实现。与 fixed 相同。"
+                "tooltip": "seed_2nd 的应用方式。 1) ignore: 不使用 seed_2nd。在仅基础采样阶段，seed 用作噪声种子；在区域采样阶段，不添加额外噪声，直接进行降噪。 2) 其他: 在仅基础采样阶段，seed 用作噪声种子；该阶段收尾至没有剩余噪声后，使用 seed_2nd 添加新噪声，再执行区域采样阶段。 a) fixed: 将 seed_2nd 原样用作附加噪声种子。 b) seed+seed_2nd: 将 seed+seed_2nd 的值用作附加噪声种子。 c) seed-seed_2nd: 将 seed-seed_2nd 的值用作附加噪声种子。 d) increment: 与 fixed 相同，并且下次运行时 seed_2nd 加 1。 e) decrement: 与 fixed 相同，并且下次运行时 seed_2nd 减 1。 f) randomize: 与 fixed 相同，并且下次运行时 seed_2nd 被设为随机值。"
             },
             "steps": {
                 "name": "步数",
@@ -4588,6 +4588,10 @@
             },
             "vae": {
                 "name": "vae"
+            },
+            "attn_mask": {
+                "name": "注意力遮罩",
+                "tooltip": "整张图像的遮罩。ControlNet 仅在遮罩区域内生效。未连接时，ControlNet 作用于每个 SEG 的整个裁剪区域。"
             }
         },
         "outputs": {
@@ -6051,7 +6055,7 @@
         }
     },
     "ImpactListBridge": {
-        "description": "列表输出经过此节点时，会先收集并整理数据再向后传递，从而确保前一阶段的子工作流已执行完毕。",
+        "description": "已弃用。原样传递列表。无论是否经过此节点，ComfyUI 都会在一个节点处理完列表的所有项目后才开始下一个节点。",
         "display_name": "列表桥接",
         "inputs": {
             "list_input": {
@@ -6388,7 +6392,7 @@
         }
     },
     "TextWildcardSource": {
-        "description": "文本通配符源：固定 / 随机 / 顺序 / 批量。选择类别（通配符文本文件）及其中的一行。固定使用所选行，顺序使用第（种子 mod 行数）行，随机根据种子选取一行，批量输出所有行。行内的通配符语法使用同一种子处理。",
+        "description": "文本通配符源：固定 / 随机 / 顺序 / 批量。选择类别（通配符文本文件）及其中的一行。固定使用所选行，顺序使用第（种子 mod 行数）行，随机根据种子选取一行，批量输出所有行。行按原样输出。",
         "display_name": "文本通配符源 / 模式",
         "inputs": {
             "category": {
@@ -6448,6 +6452,109 @@
         "outputs": {
             "0": {
                 "name": "SEGS"
+            }
+        }
+    },
+    "CropRegionEqualMarginDetailerHookProvider": {
+        "description": "提供一个 hook，让每个裁剪区域的长边也只获得 crop_factor 给短边的边距，使细长的边界框四周边距相同。连接到 FaceDetailer 或检测器的 detailer_hook 使用。",
+        "display_name": "裁剪区域等边距 Detailer hook提供器",
+        "inputs": {},
+        "outputs": {
+            "0": {
+                "name": "Detailer hook"
+            }
+        }
+    },
+    "CropRegionXYFactorDetailerHookProvider": {
+        "description": "提供一个 hook，用每个检测区域的边界框生成裁剪区域时，宽度使用 crop_factor_x，高度使用 crop_factor_y。该区域会替换检测器或面部细节修复用其自身裁剪系数生成的区域。",
+        "display_name": "裁剪区域 XY 系数 Detailer hook提供器",
+        "inputs": {
+            "crop_factor_x": {
+                "name": "水平裁剪系数"
+            },
+            "crop_factor_y": {
+                "name": "垂直裁剪系数"
+            }
+        },
+        "outputs": {
+            "0": {
+                "name": "Detailer hook"
+            }
+        }
+    },
+    "SEGSRoundCornersDetailerHookProvider": {
+        "description": "提供一个 hook，在每个检测区域遮罩所在的边界处将遮罩的四角变圆。radius 以像素为单位，最大为该边界短边的一半。检测器在扩张遮罩之后进行圆角处理，Detailer 在粘贴时对圆角遮罩进行羽化。",
+        "display_name": "SEGS 圆角 Detailer hook提供器",
+        "inputs": {
+            "radius": {
+                "name": "半径"
+            }
+        },
+        "outputs": {
+            "0": {
+                "name": "Detailer hook"
+            }
+        }
+    },
+    "CropRegionMultipleDetailerHookProvider": {
+        "description": "提供一个 Detailer hook，使每个裁剪区域的宽度和高度成为给定尺寸的倍数。裁剪区域向两侧扩展并保持在图像内。图像容纳不下扩展后的尺寸时，裁剪区域取能容纳的最大倍数。图像的某一边短于给定尺寸时，该边保持不变。",
+        "display_name": "裁剪区域倍数 Detailer hook提供器",
+        "inputs": {
+            "multiple": {
+                "name": "倍数",
+                "tooltip": "每个裁剪区域的宽度和高度会成为该尺寸的倍数。"
+            }
+        },
+        "outputs": {
+            "0": {
+                "name": "Detailer hook"
+            }
+        }
+    },
+    "SamplingSizeDetailerHookProvider": {
+        "description": "提供一个 Detailer hook，使 Detailer 以列表中宽高比最接近的分辨率对每个裁剪区域进行采样。guide_size 和 max_size 不再决定尺寸。未启用 force_inpaint 时，它们仍决定跳过哪些分段。裁剪区域较短的一边扩展到该分辨率的比例。被图像边界限制时，另一边缩小，但不会小于 bbox。\nFaceDetailer 只需连接一次。对于 SEGS，请同时连接到检测器和 Detailer，或使用应用裁剪区域 hook (SEGS) 为 SEGS 赋予裁剪区域。",
+        "display_name": "采样尺寸 Detailer hook提供器",
+        "inputs": {
+            "resolutions": {
+                "name": "分辨率",
+                "tooltip": "WIDTHxHEIGHT 格式的分辨率，以换行、空格或逗号分隔。只填一个时，所有裁剪区域都以该分辨率采样。下方的 preset 控件会填入一组分辨率。"
+            }
+        },
+        "outputs": {
+            "0": {
+                "name": "Detailer hook"
+            }
+        }
+    },
+    "ImpactSEGSApplyCropRegionHook": {
+        "description": "为每个 SEG 赋予 Detailer hook 生成的裁剪区域，与接收该 hook 的检测器相同。\n用于 Make Tile SEGS、MASK to SEGS 等不接收 Detailer hook 的节点输出的 SEGS。\n请放在 Control Net Apply (SEGS) 之前，该节点按 SEG 当时的裁剪区域裁剪控制图像。",
+        "display_name": "应用裁剪区域 hook (SEGS)",
+        "inputs": {
+            "segs": {
+                "name": "segs"
+            },
+            "detailer_hook": {
+                "name": "Detailer hook",
+                "tooltip": "改变裁剪区域的 hook，例如裁剪区域倍数 Detailer hook提供器。hook 的其他效果不会在这里应用。"
+            }
+        },
+        "outputs": {
+            "0": {
+                "name": "SEGS"
+            }
+        }
+    },
+    "ImpactIsNotEmptyMask": {
+        "description": "遮罩中只要有一个像素不为 0 就输出 true，全黑的遮罩输出 false。遮罩批次中任意一张遮罩有这样的像素即为 true。",
+        "display_name": "遮罩不为空",
+        "inputs": {
+            "mask": {
+                "name": "遮罩"
+            }
+        },
+        "outputs": {
+            "0": {
+                "name": "布尔值"
             }
         }
     }

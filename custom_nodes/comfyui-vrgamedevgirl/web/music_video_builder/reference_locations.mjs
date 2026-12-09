@@ -1,6 +1,6 @@
 import { postJson } from "./comfy_api.mjs";
 import { LOCATION_MAPPER_GPT_URL } from "./constants.mjs";
-import { makeButton, makeField, makeGptLinkButton, makeInput, normalizeProjectVideoEngine, toast } from "./controls.mjs";
+import { bindLlmText, makeButton, makeField, makeGptLinkButton, makeInput, normalizeProjectVideoEngine, toast } from "./controls.mjs";
 import { normalizeMiniMaxH3Pipeline } from "./minimax_h3.mjs";
 import { buildRefmodPicker } from "./refmod_card.mjs";
 import { sceneConceptPromptText } from "./image_prompts.mjs";
@@ -491,7 +491,10 @@ Chrome vault corridor: A sealed industrial passage...</pre>
     autoMapLocations.disabled = true;
     extractLocations.textContent = "Extracting...";
     progress = createProgressWindow("Extracting locations", { zIndex: 100008 });
-    progress.set("Checking lyrics, scene notes, concept prompts, and location context...", 5);
+    progress.set("Checking saved story, lyrics, scene notes, and location context...", 5);
+    const storyLayer = state.builderStoryLayer || {};
+    const hasStory = [storyLayer.overall_story_idea, storyLayer.user_story_arc, storyLayer.song_story_brief]
+      .some((text) => String(text || "").trim());
     const rawSegments = allEditableSegments();
     const scenes = rawSegments.map((segment, index) => {
       const planningNotes = [
@@ -516,8 +519,8 @@ Chrome vault corridor: A sealed industrial passage...</pre>
       }))
       .filter((scene) => String(scene.concept || scene.notes || "").trim());
     const lyricScenes = scenes.filter((scene) => String(scene.lyric || "").trim());
-    if (!planningScenes.length && !lyricScenes.length) {
-      const message = "LM Extract needs lyrics, scene notes, concept prompts, or timeline notes first.";
+    if (!hasStory && !planningScenes.length && !lyricScenes.length) {
+      const message = "LM Extract needs a story, lyrics, scene notes, concept prompts, or timeline notes first.";
       progress.set(`Error:\n${message}`, 100);
       toast(message, true);
       extractLocations.disabled = false;
@@ -532,6 +535,7 @@ Chrome vault corridor: A sealed industrial passage...</pre>
       const data = await postJson("/vrgdg/music_builder/lm_scout_locations", {
         ...textGemmaRunnerPayload(),
         model_file: modelFile,
+        story_layer: storyLayer,
         lyrics_text: lyricScenes.map((scene, index) => `Scene ${index + 1}: ${scene.lyric}`).join("\n"),
         scenes: planningScenes,
         style_theme: styleTheme,
@@ -624,7 +628,7 @@ Chrome vault corridor: A sealed industrial passage...</pre>
       progress.set(`Error:\n${message}`, 100);
       toast(message, true);
       autoMapLocations.disabled = false;
-      autoMapLocations.textContent = "Auto Map Locations with Gemma";
+      bindLlmText(autoMapLocations, "textContent", "Auto Map Locations with Gemma");
       return;
     }
     if (!refs.locations.length) {
@@ -632,7 +636,7 @@ Chrome vault corridor: A sealed industrial passage...</pre>
       progress.set(`Error:\n${message}`, 100);
       toast(message, true);
       autoMapLocations.disabled = false;
-      autoMapLocations.textContent = "Auto Map Locations with Gemma";
+      bindLlmText(autoMapLocations, "textContent", "Auto Map Locations with Gemma");
       return;
     }
     const modelFile = String(t2iTextGemmaModelSelect.value || i2vTextGemmaModelSelect.value || "").trim();
@@ -710,7 +714,7 @@ Chrome vault corridor: A sealed industrial passage...</pre>
       toast(String(error?.message || error), true);
     } finally {
       autoMapLocations.disabled = false;
-      autoMapLocations.textContent = "Auto Map Locations with Gemma";
+      bindLlmText(autoMapLocations, "textContent", "Auto Map Locations with Gemma");
     }
   }
 
@@ -788,7 +792,7 @@ Chrome vault corridor: A sealed industrial passage...</pre>
       const buttons = document.createElement("div");
       buttons.style.cssText = "display:grid;grid-template-columns:1fr;gap:6px;align-self:stretch;";
       const createZImage = makeButton("Generate Location", "primary");
-      createZImage.title = "Choose ZImage or Krea2 + ZImage enhancer for this location reference.";
+      createZImage.title = "Choose ZImage or Krea 2 for this location reference.";
       const describeImage = makeButton("Gemma Describe", "primary");
       const upload = makeButton("Upload", "primary");
       const detailedDescription = makeButton("Detailed Description", "primary");

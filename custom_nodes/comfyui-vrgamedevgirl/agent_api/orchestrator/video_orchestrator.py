@@ -15,6 +15,8 @@ from ...builder.audio import _find_ffmpeg_path
 from ...builder import audio_stems, media as builder_media
 from ...runner import ltx_workflows, minimax_inputs, minimax_workflows, video_files
 from ...runner.minimax_drafts import _build_minimax_draft, _build_minimax_finalize
+from ...runner.minimax_redecode import build_redecode_graph, redecode_crf
+from ...runner.minimax_patches import _validate_minimax_h3_dmad_lora
 from ..errors import (
     ComfyExecutionError,
     JobCancelledError,
@@ -27,6 +29,7 @@ from ..errors import (
 from ..jobs.manager import JobManager, get_job_manager
 from ..jobs.models import Job
 from ..scene_video import apply_scene_video
+from ..thumbnail import apply_intro_after_stitch
 from ..mutations import _BUILDER_SAVE_LOCK, _get_active_session_and_folder, _persist_session
 from ..paths import resolve_project_folder, session_audio_path, session_video_mode
 from ...minimax.scene_inputs import canonical_continuity_mode, resolve_scene_inputs
@@ -129,12 +132,13 @@ def build_video_graph_for_mode(mode: str, payload: Dict[str, Any]) -> Dict[str, 
     return ltx_workflows._build_i2v_api_prompt(payload)
 
 
-_RENDER_PHASES = ("full", "draft", "finalize")
+_RENDER_PHASES = ("full", "draft", "finalize", "redecode")
 _DRAFT_MODES = ("minimax_h3_2pass", "minimax_h3_advanced_2pass")
 
 
 def _render_phase(value: Any) -> str:
-    """Normalize ``render_phase``: ``full`` (both passes), ``draft`` (pass 1 only) or ``finalize`` (pass 2 only).
+    """Normalize ``render_phase``: ``full`` (both passes), ``draft`` (pass 1 only), ``finalize`` (pass 2 only) or
+    ``redecode`` (no sampling: decode the scene's saved latent again at a chosen ``crf``).
 
     The Video Builder's "Render Draft — Pass 1 Only" and "Finalize Draft — Pass 2 Only" (``video_render.mjs``).
     """
@@ -193,6 +197,24 @@ def _build_finalize_graph(folder: str, seg: Dict[str, Any], scene_number: int, d
     return result
 
 
+def _build_redecode_graph(mode: str, payload: Dict[str, Any], folder: str, scene_number: int, crf: int) -> Dict[str, Any]:
+    """Compile the scene's graph as a render would, then cut it down to decoding the scene's saved latent.
+
+    The latent patches are skipped: a re-decode must neither continue from another scene nor save a latent, because
+    saving would overwrite the one being decoded and mark the next scene's continuation stale.
+
+    Raises:
+        ValidationError: when the scene cannot be re-decoded (see ``build_redecode_graph``).
+    """
+    if "minimax" not in mode:
+        raise ValidationError("render_phase 'redecode' needs a MiniMax H3 scene: only those save a latent.")
+    graph_res = build_video_graph_for_mode(mode, {**payload, "_skip_latent_patches": True})
+    try:
+        return build_redecode_graph(graph_res, folder, scene_number, crf)
+    except ValueError as exc:
+        raise ValidationError(f"Scene {scene_number}: {exc}") from exc
+
+
 def _minimax_stage_fields(phase: str, video_path: str, graph_res: Dict[str, Any]) -> Dict[str, Any]:
     """The pass-1/pass-2 and draft fields the Builder saves on a segment after a MiniMax render (``finishMiniMaxVideoRender``)."""
     draft = phase == "draft"
@@ -239,11 +261,20 @@ async def render_scene_video_async(
     scene_number = idx + 1
     p = dict(params or {})
     phase = _render_phase(p.pop("render_phase", None))
+    redecode_quality = None
+    if phase == "redecode":
+        try:
+            redecode_quality = redecode_crf(p.pop("crf", None))
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
 
     # Timing
     start_sec = float(seg.get("start", 0.0) or 0.0)
     end_sec = float(seg.get("end", start_sec + 4.0) or (start_sec + 4.0))
     duration_sec = max(0.25, end_sec - start_sec)
+
+    # The scene's RefMod references, labelled, when the project renders from RefMods and RefPacks.
+    refmod_items: List[Dict[str, Any]] = []
 
     if phase == "finalize":
         # Pass 2 only: replay the scene's saved draft graph from its pass-1 latent. Nothing else is resolved again.
@@ -259,6 +290,8 @@ async def render_scene_video_async(
     else:
         # Mode
         mode = str(p.get("mode") or session_video_mode(session)).strip().lower()
+        if phase == "redecode" and "minimax" not in mode:
+            raise ValidationError("render_phase 'redecode' needs a MiniMax H3 scene: only those save a latent.")
 
         if manager and job:
             manager.update_progress(job.id, 5.0, "preparing", scene_id=scene_id, message=f"Preparing {mode} video render...")
@@ -271,7 +304,10 @@ async def render_scene_video_async(
             # so agent and UI renders match. A plain "minimax_h3" mode follows the saved
             # render pass (single, 2 Pass, 2 Pass Advanced); an explicit pass mode wins.
             minimax_settings = minimax_h3_settings_for_scene(session, seg)
-            if p.get("randomize_seed"):
+            if phase == "redecode":
+                # The decoded frames are trimmed exactly as the render's were: with the continuity that render used.
+                p.setdefault("continuity_mode", str(seg.get("minimax_h3_continuity_mode_used") or minimax_settings["continuity_mode"] or "off"))
+            if p.get("randomize_seed") and phase != "redecode":
                 # Same as the Render All "new seeds" option: fresh seeds for every pass, saved with the
                 # project (or the scene, when it has its own MiniMax settings) so the render is reproducible.
                 fresh_seeds = randomize_minimax_seeds(minimax_settings)
@@ -287,6 +323,8 @@ async def render_scene_video_async(
                 mode = minimax_workflow_key(minimax_settings)
             try:
                 payload = build_minimax_render_payload(minimax_settings)
+                if phase != "redecode":
+                    _validate_minimax_h3_dmad_lora({**payload, **p})
             except ValueError as exc:
                 raise ValidationError(str(exc)) from exc
             pass2_prompt = str(seg.get("minimax_h3_pass2_prompt") or "").strip()
@@ -296,7 +334,11 @@ async def render_scene_video_async(
                 # The RefMod pipeline renders from saved RefMods in scene order (minimax/refmod_scene.py), with no images.
                 from ...minimax.refmod_scene import assign_labels, reference_payload, refmod_items_for_scene
 
-                items = assign_labels([i for i in refmod_items_for_scene(session, seg, idx) if i["strength"] > 0])
+                # The scene audio is <Audio 1> in the render, so a RefPack's voice is numbered after it.
+                scene_audio = str(p.get("audio_mode") or minimax_settings.get("audio_mode") or "") != "built_in_audio"
+                items = assign_labels(
+                    [i for i in refmod_items_for_scene(session, seg, idx) if i["strength"] > 0], scene_audio=scene_audio)
+                refmod_items = items
                 if not items:
                     raise ValidationError(
                         f"Scene {scene_number} needs at least one RefMod. Pick a RefMod on a Reference Builder card and map it to the scene.")
@@ -390,7 +432,7 @@ async def render_scene_video_async(
             # The Video Builder's "create each next scene prompt from the previous rendered final frame": a scene continued with
             # latent_continuation_masked is written from the real last frame of the scene before it, right before it renders.
             if (
-                mode_group == "minimax_h3" and scene_number > 1 and not p.get("prompt")
+                mode_group == "minimax_h3" and scene_number > 1 and not p.get("prompt") and phase != "redecode"
                 and str(payload.get("continuity_mode") or "") == "latent_continuation_masked"
                 and minimax_settings.get("continuity_prompt_from_last_frame")
             ):
@@ -416,6 +458,11 @@ async def render_scene_video_async(
             video_prompt = str(p.get("prompt") or seg.get("minimax_h3_prompt") or seg.get("i2v_prompt") or "").strip()
             if not video_prompt:
                 raise ValidationError(f"Scene {scene_number} needs a MiniMax H3 prompt before it can render.")
+            if refmod_items:
+                # Like the Video Builder at render time: every reference's own label is in the prompt that is sent.
+                from ...minimax.refmod_scene import attach_refmod_labels
+
+                video_prompt = attach_refmod_labels(video_prompt, refmod_items)
         else:
             video_prompt = str(p.get("prompt") or seg.get("i2v_prompt") or seg.get("t2v_prompt") or seg.get("lyric_text") or "").strip()
         payload["i2v_prompt"] = video_prompt
@@ -501,6 +548,8 @@ async def render_scene_video_async(
         # Compile prompt graph
         if phase == "draft":
             graph_res = await asyncio.to_thread(_build_draft_graph, mode, payload, mask_restore)
+        elif phase == "redecode":
+            graph_res = await asyncio.to_thread(_build_redecode_graph, mode, payload, folder, scene_number, redecode_quality)
         else:
             graph_res = await asyncio.to_thread(build_video_graph_for_mode, mode, payload)
     prompt_graph = graph_res.get("prompt")
@@ -645,7 +694,8 @@ async def render_scene_video_async(
                     thumbs.append(collect_res["backup_thumbnail_path"])
         save_res = _persist_session(folder, session)
 
-    if "minimax" in mode:
+    if "minimax" in mode and phase != "redecode":
+        # A re-decode leaves the latent as it was, so the next scene's continuation from it stays valid.
         from ...minimax.latent_manager import SceneLatentManager
         SceneLatentManager.clear_dirty(folder, scene_number)
         SceneLatentManager.mark_successor_dirty(folder, scene_number, reason=f"Scene {scene_number:03d} re-rendered")
@@ -662,6 +712,9 @@ async def render_scene_video_async(
         "history_count": len(target_seg["video_history"]),
         "render_phase": phase,
         "draft_id": graph_res.get("draft_id", "") if phase == "draft" else "",
+        "redecode": graph_res.get("redecode") if phase == "redecode" else None,
+        # What the graph builder decided for pass 2 (enabled, windows, reason). None when the graph reports nothing.
+        "chunked_pass2": graph_res.get("chunked_pass2"),
         "revision": save_res.get("revision"),
     }
 
@@ -1069,6 +1122,18 @@ async def run_batch_video_render_job(job: Job, manager: JobManager) -> Dict[str,
     if total == 0:
         return {"processed": 0, "message": "No scenes matched batch video render criteria."}
 
+    # Like Render All in the UI, validate every targeted DMAD scene before
+    # starting any render. A locked later scene must not fail after earlier
+    # scenes have already consumed GPU time.
+    mode = str(job.params.get("mode") or session_video_mode(session)).lower()
+    if "minimax" in mode and _render_phase(job.params.get("render_phase")) not in {"finalize", "redecode"}:
+        try:
+            for segment in target_segments:
+                settings = minimax_h3_settings_for_scene(session, segment)
+                _validate_minimax_h3_dmad_lora({**build_minimax_render_payload(settings), **job.params})
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+
     manager.update_progress(job.id, 0.0, "batch_videos", stage_index=0, stage_count=total, message=f"Starting batch render for {total} scene(s)...")
 
     results = []
@@ -1099,6 +1164,7 @@ async def run_batch_video_render_job(job: Job, manager: JobManager) -> Dict[str,
 
     # Final stitch if not skipped and not single selected
     final_video_path = ""
+    warnings: List[str] = []
     if not skip_final_stitch and scope != "selected":
         manager.update_progress(job.id, 92.0, "stitching", message="Stitching final project video...")
         try:
@@ -1106,7 +1172,9 @@ async def run_batch_video_render_job(job: Job, manager: JobManager) -> Dict[str,
             # Same payload as the stitch route and the Builder's Render All stitch (frame sync, scene audio).
             stitch_payload, _summary = build_stitch_payload(folder, fresh_session, {}, strict=False)
             stitch_res = await asyncio.to_thread(video_files._stitch_scene_videos, stitch_payload)
+            stitch_res = await asyncio.to_thread(apply_intro_after_stitch, fresh_session, stitch_res)
             final_video_path = stitch_res.get("final_video_path", "")
+            warnings = list(stitch_res.get("warnings") or [])
         except Exception as s_err:
             logger.warning(f"Final video stitch after batch render failed: {s_err}")
 
@@ -1116,6 +1184,7 @@ async def run_batch_video_render_job(job: Job, manager: JobManager) -> Dict[str,
         "total_targets": total,
         "results": results,
         "final_video_path": final_video_path,
+        "warnings": warnings,
     }
 
 
@@ -1123,7 +1192,7 @@ async def run_batch_video_render_job(job: Job, manager: JobManager) -> Dict[str,
 # (web/music_video_builder/video_render.mjs stitchRenderedScenes: timeline_fps 24).
 STITCH_TIMELINE_FPS = 24
 STITCH_AUDIO_MODES = ("auto", "embedded", "project")
-STITCH_BODY_KEYS = ("scene_ids", "output_prefix", "audio", "audio_path", "overlays")
+STITCH_BODY_KEYS = ("scene_ids", "output_prefix", "audio", "audio_path", "overlays", "intro")
 _LTX_INGREDIENTS_CANVAS = (768, 448)  # DEFAULT_LTX_INGREDIENTS_WIDTH / _HEIGHT in web/music_video_builder/constants.mjs
 
 
@@ -1228,6 +1297,8 @@ def build_stitch_payload(
     output_prefix = p.get("output_prefix") or "FINAL_VIDEO"
     if not isinstance(output_prefix, str):
         raise ValidationError("output_prefix must be a string.")
+    if p.get("intro") is not None and not isinstance(p["intro"], bool):
+        raise ValidationError("intro must be true or false.")
 
     explicit_selection = bool(p.get("scene_ids"))
     indexes = _select_stitch_segments(segments, p.get("scene_ids"))
@@ -1385,6 +1456,10 @@ async def run_video_stitch_job(job: Job, manager: JobManager) -> Dict[str, Any]:
         job.id, 20.0, "stitching", message=f"Stitching {len(stitch_payload['scene_paths'])} scene videos..."
     )
     res = await asyncio.to_thread(video_files._stitch_scene_videos, stitch_payload)
+    # Only the full video gets the intro video and the thumbnail: a preview of some scenes is left as it is.
+    if job.params.get("intro", True) and not job.params.get("scene_ids"):
+        manager.update_progress(job.id, 90.0, "intro", message="Adding the intro video and thumbnail...")
+        res = await asyncio.to_thread(apply_intro_after_stitch, session, res)
 
     manager.update_progress(job.id, 100.0, "completed", message="Stitch completed.")
     result = dict(res or {})

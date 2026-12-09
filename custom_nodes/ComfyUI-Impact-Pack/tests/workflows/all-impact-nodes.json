@@ -1,7 +1,7 @@
 {
   "id": "79741589-67f9-4713-89de-5c22075bb6a9",
   "revision": 0,
-  "last_node_id": 206,
+  "last_node_id": 213,
   "last_link_id": 0,
   "nodes": [
     {
@@ -5152,7 +5152,7 @@
       ],
       "size": [
         270,
-        186
+        206
       ],
       "flags": {},
       "order": 84,
@@ -5184,6 +5184,12 @@
           "name": "vae",
           "shape": 7,
           "type": "VAE",
+          "link": null
+        },
+        {
+          "name": "attn_mask",
+          "shape": 7,
+          "type": "MASK",
           "link": null
         }
       ],
@@ -10656,6 +10662,233 @@
         "seed": 0,
         "control_after_generate": "randomize"
       }
+    },
+    {
+      "id": 207,
+      "type": "CropRegionEqualMarginDetailerHookProvider",
+      "pos": [
+        8274.426291232638,
+        6985.555555555555
+      ],
+      "size": [
+        341.5015625,
+        26
+      ],
+      "flags": {},
+      "order": 205,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "DETAILER_HOOK",
+          "type": "DETAILER_HOOK",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CropRegionEqualMarginDetailerHookProvider"
+      }
+    },
+    {
+      "id": 208,
+      "type": "CropRegionXYFactorDetailerHookProvider",
+      "pos": [
+        9084.250693088106,
+        7045.555555555555
+      ],
+      "size": [
+        380.351171875,
+        82
+      ],
+      "flags": {},
+      "order": 206,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "DETAILER_HOOK",
+          "type": "DETAILER_HOOK",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CropRegionXYFactorDetailerHookProvider"
+      },
+      "widgets_values": [
+        3,
+        3
+      ],
+      "widgets_values_named": {
+        "crop_factor_x": 3,
+        "crop_factor_y": 3
+      }
+    },
+    {
+      "id": 209,
+      "type": "SEGSRoundCornersDetailerHookProvider",
+      "pos": [
+        9887.576376681856,
+        7045.555555555555
+      ],
+      "size": [
+        373.6998046875,
+        58
+      ],
+      "flags": {},
+      "order": 207,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "DETAILER_HOOK",
+          "type": "DETAILER_HOOK",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SEGSRoundCornersDetailerHookProvider"
+      },
+      "widgets_values": [
+        16
+      ],
+      "widgets_values_named": {
+        "radius": 16
+      }
+    },
+    {
+      "id": 210,
+      "type": "CropRegionMultipleDetailerHookProvider",
+      "pos": [
+        10701.673239474825,
+        7105.555555555555
+      ],
+      "size": [
+        371.80625,
+        58
+      ],
+      "flags": {},
+      "order": 208,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "DETAILER_HOOK",
+          "type": "DETAILER_HOOK",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CropRegionMultipleDetailerHookProvider"
+      },
+      "widgets_values": [
+        64
+      ],
+      "widgets_values_named": {
+        "multiple": 64
+      }
+    },
+    {
+      "id": 211,
+      "type": "ImpactSEGSApplyCropRegionHook",
+      "pos": [
+        11560.808005099825,
+        7105.555555555555
+      ],
+      "size": [
+        253.53671875,
+        46
+      ],
+      "flags": {},
+      "order": 209,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "segs",
+          "type": "SEGS",
+          "link": null
+        },
+        {
+          "name": "detailer_hook",
+          "type": "DETAILER_HOOK",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "SEGS",
+          "type": "SEGS",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImpactSEGSApplyCropRegionHook"
+      }
+    },
+    {
+      "id": 212,
+      "type": "SamplingSizeDetailerHookProvider",
+      "pos": [
+        11560.808005099829,
+        8665.555555555555
+      ],
+      "size": [
+        400,
+        200
+      ],
+      "flags": {},
+      "order": 210,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "DETAILER_HOOK",
+          "type": "DETAILER_HOOK",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SamplingSizeDetailerHookProvider"
+      },
+      "widgets_values": [
+        "1024x1024\n1152x896\n896x1152\n1216x832\n832x1216\n1344x768\n768x1344\n1536x640\n640x1536",
+        "Select a preset to fill in the resolutions"
+      ],
+      "widgets_values_named": {
+        "resolutions": "1024x1024\n1152x896\n896x1152\n1216x832\n832x1216\n1344x768\n768x1344\n1536x640\n640x1536",
+        "preset": "Select a preset to fill in the resolutions"
+      }
+    },
+    {
+      "id": 213,
+      "type": "ImpactIsNotEmptyMask",
+      "pos": [
+        10881.67243991428,
+        8725.555555555555
+      ],
+      "size": [
+        158.27109375,
+        26
+      ],
+      "flags": {},
+      "order": 211,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "mask",
+          "type": "MASK",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "BOOLEAN",
+          "type": "BOOLEAN",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImpactIsNotEmptyMask"
+      }
     }
   ],
   "links": [],
@@ -10665,11 +10898,11 @@
     "ds": {
       "scale": 1,
       "offset": [
-        -7145.05481906467,
-        -6735.555555555555
+        -10510.807986789281,
+        -8535.555555555555
       ]
     },
-    "frontendVersion": "1.59.10"
+    "frontendVersion": "1.59.15"
   },
   "version": 0.4
 }

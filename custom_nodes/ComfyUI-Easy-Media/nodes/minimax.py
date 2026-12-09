@@ -18,9 +18,11 @@ from ..modules.motion_context.core import (
     REENCODED_ANCHOR_FRAMES,
     apply_hires_anchor_continuity,
     apply_hires_continuity,
+    apply_masked_motion_context,
     apply_motion_context,
     apply_reencoded_anchor_motion_context,
     build_hard_motion_context,
+    capture_geiru_audio,
     trim_motion_context_latent,
 )
 from ..modules.motion_context.drift_control_av import apply_context_swap_drift_control
@@ -28,6 +30,7 @@ from ..utils import log_node_info, log_stage_time, synchronize_execution_device
 from ..utils.h3_project import (
     choose_h3_generation,
     compact_h3_task_segments,
+    h3_context_latent_filename,
     load_h3_latent,
     parse_tracks_info,
     safe_h3_project_name,
@@ -1034,6 +1037,20 @@ class EasyMiniMaxH3MotionContextHard(io.ComfyNode):
                         "internal audio-only project compatibility."
                     ),
                 ),
+                io.Boolean.Input(
+                    "masked_hold",
+                    default=False,
+                    optional=True,
+                    advanced=True,
+                    tooltip="Experimentally hold the full audio/video prefix in the sampler latent.",
+                ),
+                io.Boolean.Input(
+                    "geiru_drop",
+                    default=False,
+                    optional=True,
+                    advanced=True,
+                    tooltip="Use the previous project's saved Geiru audio handoff with masked hold.",
+                ),
             ],
             outputs=[
                 io.Conditioning.Output("conditioning"),
@@ -1053,7 +1070,18 @@ class EasyMiniMaxH3MotionContextHard(io.ComfyNode):
         video_transition_steps: int = 4,
         audio_transition_steps: int = 4,
         video_anchor_only: bool = True,
+        masked_hold: bool = False,
+        geiru_drop: bool = False,
     ) -> io.NodeOutput:
+        if masked_hold:
+            output, trim_frames, hard_latent = apply_masked_motion_context(
+                conditioning=conditioning,
+                latent=latent,
+                context_latent=context_latent,
+                context_length=context_length,
+                geiru_drop=geiru_drop,
+            )
+            return io.NodeOutput(output, trim_frames, hard_latent)
         if video_anchor_only:
             output, trim_frames, hard_latent = (
                 apply_reencoded_anchor_motion_context(
@@ -1258,6 +1286,8 @@ class EasyH3MotionContextLatentTrim(io.ComfyNode):
                     options=["5", "22", "39", "56"],
                     default="22",
                 ),
+                io.Latent.Input("geiru_source", optional=True),
+                io.Int.Input("geiru_join_frame", default=0, min=0, optional=True),
             ],
             outputs=[io.Latent.Output("context_latent")],
             is_dev_only=True,
@@ -1270,8 +1300,12 @@ class EasyH3MotionContextLatentTrim(io.ComfyNode):
         context_length: str = "22",
         anchor_images: torch.Tensor | None = None,
         vae: Any | None = None,
+        geiru_source: dict[str, Any] | None = None,
+        geiru_join_frame: int = 0,
     ) -> io.NodeOutput:
         output = trim_motion_context_latent(latent, context_length=context_length)
+        if geiru_source is not None:
+            output.update(capture_geiru_audio(geiru_source, geiru_join_frame))
         if (anchor_images is None) != (vae is None):
             raise ValueError("anchor_images and vae must be connected together")
         if anchor_images is not None and vae is not None:
@@ -1312,7 +1346,7 @@ class EasyH3ProjectContextLatentLoad(io.ComfyNode):
                 io.Int.Input("segment_index", min=0),
                 io.Combo.Input(
                     "resolution",
-                    options=["high", "low"],
+                    options=["high", "low", "checkpoint"],
                     default="high",
                 ),
             ],
@@ -1327,8 +1361,8 @@ class EasyH3ProjectContextLatentLoad(io.ComfyNode):
         segment_index: int,
         resolution: str = "high",
     ) -> io.NodeOutput:
-        if resolution not in {"high", "low"}:
-            raise ValueError("resolution must be 'high' or 'low'")
+        if resolution not in {"high", "low", "checkpoint"}:
+            raise ValueError("resolution must be 'high', 'low', or 'checkpoint'")
         safe_name = safe_h3_project_name(project_name)
         output_dir = Path(folder_paths.get_output_directory()).resolve()
         project_dir = output_dir / "easy_media" / "projects" / safe_name
@@ -1338,13 +1372,9 @@ class EasyH3ProjectContextLatentLoad(io.ComfyNode):
             segment = manifest["segments"][str(int(segment_index))]
             generation = str(int(segment["active_generation"]))
             generation_data = segment["generations"][generation]
-            if resolution == "low":
-                filename = (
-                    generation_data.get("context_latent_low")
-                    or generation_data["context_latent"]
-                )
-            else:
-                filename = generation_data["context_latent"]
+            filename = h3_context_latent_filename(generation_data, resolution)
+            if not filename:
+                raise KeyError(f"{resolution} context latent")
         except (KeyError, OSError, TypeError, ValueError, json.JSONDecodeError) as error:
             raise FileNotFoundError(
                 f"No active H3 {resolution}-resolution context latent for "
@@ -1385,6 +1415,7 @@ class EasyH3ConditioningCache(io.ComfyNode):
                 io.Vae.Input("audio_vae", optional=True),
                 io.Conditioning.Input("conditioning", lazy=True),
                 io.Latent.Input("latent", lazy=True),
+                io.Int.Input("generation_frames", min=1, optional=True, force_input=True),
             ],
             outputs=[
                 io.Conditioning.Output("conditioning"),
@@ -1405,6 +1436,7 @@ class EasyH3ConditioningCache(io.ComfyNode):
         audio_vae: Any | None = None,
         conditioning: Any | None = None,
         latent: dict[str, Any] | None = None,
+        generation_frames: int | None = None,
     ) -> list[str]:
         cache_path = cls._cache_path(segment_index)
         encoder_signature = h3_encoder_signature(clip, vae, audio_vae, model)
@@ -1415,7 +1447,9 @@ class EasyH3ConditioningCache(io.ComfyNode):
             encoder_signature,
             invalidate=not all_media_caches_hit,
         )
-        signature = h3_conditioning_entry_signature(encoder_signature, task_output_ready)
+        signature = h3_conditioning_entry_signature(
+            encoder_signature, task_output_ready, generation_frames,
+        )
         staged_key = cls._staged_cache_key(
             cache_path,
             signature,
@@ -1466,6 +1500,7 @@ class EasyH3ConditioningCache(io.ComfyNode):
         audio_vae: Any | None = None,
         conditioning: Any | None = None,
         latent: dict[str, Any] | None = None,
+        generation_frames: int | None = None,
     ) -> io.NodeOutput:
         cache_path = cls._cache_path(segment_index)
         encoder_signature = h3_encoder_signature(clip, vae, audio_vae, model)
@@ -1476,7 +1511,9 @@ class EasyH3ConditioningCache(io.ComfyNode):
             encoder_signature,
             invalidate=not all_media_caches_hit,
         )
-        signature = h3_conditioning_entry_signature(encoder_signature, task_output_ready)
+        signature = h3_conditioning_entry_signature(
+            encoder_signature, task_output_ready, generation_frames,
+        )
         staged_key = cls._staged_cache_key(
             cache_path,
             signature,
@@ -2302,6 +2339,7 @@ class EasyH3ContextMediaTrim(io.ComfyNode):
                 io.Boolean.Input("pad_audio", default=True),
                 io.Boolean.Input("phase_align_video_encode", default=False),
                 io.Boolean.Input("fit_video_duration", default=False),
+                io.Boolean.Input("native_audio_timing", default=False, optional=True),
                 io.Float.Input(
                     "fps",
                     default=24.0,
@@ -2328,6 +2366,7 @@ class EasyH3ContextMediaTrim(io.ComfyNode):
         phase_align_video_encode: bool = False,
         fit_video_duration: bool = False,
         fps: float = 24.0,
+        native_audio_timing: bool = False,
     ) -> io.NodeOutput:
         prefix = max(0, int(trim_frames))
         wanted_frames = max(1, int(output_frames))
@@ -2356,8 +2395,9 @@ class EasyH3ContextMediaTrim(io.ComfyNode):
             raise ValueError(
                 "audio must contain a tensor waveform and integer sample_rate"
             )
-        start_sample = max(0, round(prefix / frame_rate * sample_rate))
-        wanted_samples = max(1, round(wanted_frames / frame_rate * sample_rate))
+        audio_fps = FPS if native_audio_timing else frame_rate
+        start_sample = max(0, round(prefix / audio_fps * sample_rate))
+        wanted_samples = max(1, round(wanted_frames / audio_fps * sample_rate))
         end_sample = min(int(waveform.shape[-1]), start_sample + wanted_samples)
         if start_sample >= int(waveform.shape[-1]):
             raise ValueError("H3 context trim would remove all decoded audio")
@@ -2367,6 +2407,9 @@ class EasyH3ContextMediaTrim(io.ComfyNode):
                 output_waveform,
                 (0, wanted_samples - int(output_waveform.shape[-1])),
             )
+        if audio_fps != frame_rate:
+            timeline_samples = max(1, round(wanted_frames / frame_rate * sample_rate))
+            output_waveform = F.interpolate(output_waveform, size=timeline_samples, mode="linear", align_corners=False)
 
         output_images = None
         if images is not None:
@@ -2531,6 +2574,31 @@ class EasyH3LockedAudioSelect(io.ComfyNode):
             and sample_rate > 0
             else generated_audio
         )
+        if selected is locked_audio and locked_audio is not None and "_h3_lock_ranges" in locked_audio:
+            assert isinstance(waveform, torch.Tensor) and isinstance(sample_rate, int)
+            fps = locked_audio["_h3_lock_fps"]
+            generated = generated_audio["waveform"].to(waveform)
+            generated_rate = generated_audio["sample_rate"]
+            if generated_rate != sample_rate:
+                import torchaudio
+
+                generated = torchaudio.functional.resample(generated, generated_rate, sample_rate)
+            channels = max(generated.shape[1], waveform.shape[1])
+            output = waveform.new_zeros((generated.shape[0], channels, waveform.shape[-1]))
+            samples = min(generated.shape[-1], output.shape[-1])
+            if generated.shape[1] == 1:
+                output[..., :samples] = generated[..., :samples]
+            else:
+                output[:, :generated.shape[1], :samples] = generated[..., :samples]
+            for start, end in locked_audio["_h3_lock_ranges"]:
+                first = round(start * sample_rate / fps)
+                last = round(end * sample_rate / fps)
+                locked = waveform[..., first:last]
+                output[..., first:last] = (
+                    locked if waveform.shape[1] == 1
+                    else F.pad(locked, (0, 0, 0, channels - waveform.shape[1]))
+                )
+            selected = {**locked_audio, "waveform": output}
         return io.NodeOutput(selected)
 
 
@@ -2576,6 +2644,8 @@ class EasyH3ProjectArtifact(io.ComfyNode):
                 ),
                 io.AnyType.Input("previous", optional=True),
                 io.Audio.Input("audio", optional=True),
+                io.Boolean.Input("geiru_drop", default=False, optional=True),
+                io.Int.Input("geiru_context_frames", default=0, min=0, optional=True),
             ],
             outputs=[io.String.Output("project_name")],
             is_output_node=True,
@@ -2598,6 +2668,8 @@ class EasyH3ProjectArtifact(io.ComfyNode):
         previous: Any | None = None,
         video_path: str = "",
         audio: dict[str, Any] | None = None,
+        geiru_drop: bool = False,
+        geiru_context_frames: int = 0,
     ) -> io.NodeOutput:
         del previous
         safe_name = safe_h3_project_name(project_name)
@@ -2609,9 +2681,9 @@ class EasyH3ProjectArtifact(io.ComfyNode):
         if sampling_pass not in {"single", "first", "second"}:
             raise ValueError("sampling_pass must be 'single', 'first', or 'second'")
         continuity_mode = str(continuity_mode).lower()
-        if continuity_mode not in {"shot", "context", "context_drift", "context_swap"}:
+        if continuity_mode not in {"shot", "context", "context_drift", "context_swap", "context_window"}:
             raise ValueError(
-                "continuity_mode must be 'shot', 'context', 'context_drift', or 'context_swap'"
+                f"Unsupported project continuity mode: {continuity_mode}"
             )
         if continuity_mode == "context_swap":
             continuity_mode = "context_drift"
@@ -2743,6 +2815,12 @@ class EasyH3ProjectArtifact(io.ComfyNode):
             "sampling_pass": sampling_pass,
             "updated_at": time.time(),
         }
+        if sampling_pass == "first":
+            generation_manifest["first_pass_full_span"] = True
+        if geiru_drop:
+            generation_manifest["geiru_drop"] = True
+            if geiru_context_frames:
+                generation_manifest["geiru_context_frames"] = int(geiru_context_frames)
         task_mode: str | None = None
         task_segments = manifest.get("task_segments", [])
         if isinstance(task_segments, list) and 0 <= int(segment_index) < len(task_segments):
@@ -2750,6 +2828,9 @@ class EasyH3ProjectArtifact(io.ComfyNode):
             if isinstance(task_segment, dict):
                 task_mode = str(task_segment.get("task_mode", "default"))
                 generation_manifest["task_mode"] = task_mode
+                for field in ("source_task_index", "window_members"):
+                    if field in task_segment:
+                        generation_manifest[field] = task_segment[field]
         if target_context_latent_low is not None:
             generation_manifest["context_latent_low"] = (
                 target_context_latent_low.name

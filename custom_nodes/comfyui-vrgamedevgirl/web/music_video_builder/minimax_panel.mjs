@@ -1,3 +1,4 @@
+import { miniMaxPickerLoraName, syncInstalledMiniMaxLoraPicker } from "./minimax_lora_validation.mjs";
 import { postJson } from "./comfy_api.mjs";
 import { applyCompactButtonLabel, normalizeProjectVideoEngine, toast } from "./controls.mjs";
 import {
@@ -7,6 +8,8 @@ import {
   miniMaxH3ContinuationStartLimits,
   miniMaxH3ContinuationStartSeconds,
   isMiniMaxH3LatentContinuationMode,
+  MINIMAX_H3_DMAD_LORA_NAME,
+  MINIMAX_H3_DMAD_REFINER_LORA_NAME,
   miniMaxH3ModeLabel,
   normalizeMiniMaxH3ContinuityMode,
   normalizeMiniMaxH3LocationTransitionPreset,
@@ -53,7 +56,7 @@ export function createMiniMaxPanel({
   miniMaxModeSelect, miniMaxModePanels, miniMaxModelLoaderSettings,
   miniMaxOrderedImageReferenceItemsForSegment, miniMaxPass2Prompt, miniMaxPass2PromptField,
   miniMaxPassButtons, miniMaxPassChooser, miniMaxPrompt, miniMaxPromptCharacterStatus,
-  miniMaxPromptReferenceMismatch, miniMaxPromptRunnerNote, miniMaxRefImageSize, miniMaxReferenceButtons,
+  miniMaxPromptReferenceMismatch, miniMaxPromptReferenceSignature, miniMaxPromptRunnerNote, miniMaxRefImageSize, miniMaxReferenceButtons,
   miniMaxReferenceConditioningSettings, miniMaxSageAttention, miniMaxSamplerName, miniMaxSamplerSettings,
   miniMaxSceneImageUse, miniMaxSceneImageUseField, miniMaxSceneVideoButton, miniMaxScheduler, miniMaxSeed,
   miniMaxSeedField, miniMaxSettingsScopeNote, miniMaxSpeakerAssignmentList, miniMaxSpeakerAssignmentNote,
@@ -65,6 +68,7 @@ export function createMiniMaxPanel({
   miniMaxTwoPassLoraLayout, miniMaxTwoPassLoraPicker, miniMaxTwoPassLoraPreset,
   miniMaxTwoPassLoraPresetButtons, miniMaxTwoPassLoraPresetField, miniMaxTwoPassLoraSection,
   miniMaxTwoPassLoraStatus, miniMaxTwoPassLoraStrength, miniMaxTwoPassOutputCrf, miniMaxTwoPassRefImageSize,
+  miniMaxTwoPassChunking, miniMaxTwoPassChunkMinSeconds,
   miniMaxTwoPassResizeMethod, miniMaxTwoPassSettings, miniMaxTwoPassTeCacheDepth, miniMaxTwoPassTeDevice,
   miniMaxTwoPassTeEnd, miniMaxTwoPassTeMcs, miniMaxTwoPassTeProcessingControl, miniMaxTwoPassTeStart,
   miniMaxTwoPassUseFastVaeDecode, miniMaxUseLoras, miniMaxVideoReferenceRows,
@@ -90,6 +94,24 @@ export function createMiniMaxPanel({
     syncInspector, updatePlayPauseButton,
   });
 
+  async function bypassMiniMaxPromptReferences(segments) {
+    const affected = segments.filter((segment) => segment && miniMaxPromptReferenceMismatch(
+      segment, segment.minimax_h3_prompt || segment.i2v_prompt || "", miniMaxH3ModeForSegment(segment),
+    ));
+    if (!affected.length) return;
+    pushHistory();
+    for (const segment of affected) {
+      segment.minimax_h3_prompt_reference_binding = {
+        prompt: String(segment.minimax_h3_prompt || segment.i2v_prompt || "").trim(),
+        signature: miniMaxPromptReferenceSignature(segment),
+        bypass: true,
+      };
+    }
+    syncInspector();
+    await autoSaveSessionQuiet("accept MiniMax reference changes");
+    toast(`Accepted current references for ${affected.length} scene${affected.length === 1 ? "" : "s"}. Existing prompts kept.`);
+  }
+
   function updateMiniMaxPromptCharacterStatus(segment = activeSegment()) {
     const length = String(miniMaxPrompt.value || "").length;
     const mode = segment ? miniMaxH3ModeForSegment(segment) : "text_to_video";
@@ -108,7 +130,7 @@ export function createMiniMaxPanel({
     }
     const referenceMismatch = segment ? miniMaxPromptReferenceMismatch(segment, miniMaxPrompt.value, mode) : "";
     if (referenceMismatch) {
-      miniMaxPromptCharacterStatus.textContent += ` ${referenceMismatch} Regenerate this scene's MiniMax prompt before rendering.`;
+      miniMaxPromptCharacterStatus.textContent += ` ${referenceMismatch} Regenerate the prompt or use the bypass in the Render All error window to keep it.`;
       miniMaxPromptCharacterStatus.style.color = "#fde68a";
     }
   }
@@ -309,7 +331,7 @@ export function createMiniMaxPanel({
     const loras = miniMaxLoraSlots
       .slice(0, loraCount)
       .map((slot) => ({
-        name: String(slot.picker.input.value || "").trim(),
+        name: miniMaxPickerLoraName(slot.picker),
         strength: Math.max(-10, Math.min(10, Number(slot.strength.value || 1))),
         apply_to: slot.applyTo.value,
       }))
@@ -340,12 +362,17 @@ export function createMiniMaxPanel({
       scheduler: miniMaxScheduler.value,
       steps: miniMaxSteps.value,
       denoise: miniMaxDenoise.value,
+      ...Object.fromEntries((miniMaxPassButtons.dmad?.sigmaControls || []).flatMap(({ pass, enabled, video, audio }) => [
+        [`sigma_pass${pass}_enabled`, enabled.input.checked],
+        [`sigma_pass${pass}_video`, video.value],
+        [`sigma_pass${pass}_audio`, audio.value],
+      ])),
       ref_image_size: currentSettings.render_pass === "three_pass"
         ? miniMaxThreePassRefImageSize.value
         : currentSettings.render_pass === "two_pass"
           ? miniMaxTwoPassRefImageSize.value
           : miniMaxRefImageSize.value,
-      two_pass_lora_name: miniMaxTwoPassLoraPicker.input.value,
+      two_pass_lora_name: miniMaxPickerLoraName(miniMaxTwoPassLoraPicker),
       two_pass_lora_strength: miniMaxTwoPassLoraStrength.value,
       two_pass_lora_preset: Number(miniMaxTwoPassLoraPreset.dataset.preset || 4),
       two_pass_defaults_version: DEFAULT_MINIMAX_H3_SETTINGS.two_pass_defaults_version,
@@ -370,7 +397,9 @@ export function createMiniMaxPanel({
       two_pass_te_speed_device: miniMaxTwoPassTeDevice.value,
       two_pass_final_resize_method: miniMaxTwoPassResizeMethod.value,
       two_pass_output_crf: miniMaxTwoPassOutputCrf.value,
-      three_pass_lightx_lora_name: miniMaxThreePassLoraPicker.input.value,
+      pass2_chunking: miniMaxTwoPassChunking.value,
+      pass2_chunking_min_seconds: miniMaxTwoPassChunkMinSeconds.value,
+      three_pass_lightx_lora_name: miniMaxPickerLoraName(miniMaxThreePassLoraPicker),
       three_pass_lightx_lora_strength: miniMaxThreePassLoraStrength.value,
       advanced_two_pass_vram_preset: miniMaxAdvancedVramPreset.value,
       advanced_two_pass_defaults_version: DEFAULT_MINIMAX_H3_SETTINGS.advanced_two_pass_defaults_version,
@@ -446,6 +475,13 @@ export function createMiniMaxPanel({
       ...sceneSettings,
       // The pipeline belongs to the whole project, so a scene with its own settings follows it.
       pipeline: globalSettings.pipeline,
+      // DMAD and the sigma shift are the scene's own. A scene locked before they existed starts with them off,
+      // not with the project's values over its own sampler settings.
+      use_dmad: sceneSettings.use_dmad ?? false,
+      dmad_backup: sceneSettings.dmad_backup ?? {},
+      ...Object.fromEntries(["sigma_pass1_enabled", "sigma_pass1_video", "sigma_pass1_audio",
+        "sigma_pass2_enabled", "sigma_pass2_video", "sigma_pass2_audio"]
+        .map((key) => [key, sceneSettings[key] ?? DEFAULT_MINIMAX_H3_SETTINGS[key]])),
       video_mode: sceneSettings.video_mode || segment.minimax_h3_mode || globalSettings.video_mode,
       // A migrated project must not opt an older locked T2V scene into two passes.
       t2v_pass_settings_version: sceneSettings.t2v_pass_settings_version ?? 0,
@@ -584,10 +620,16 @@ export function createMiniMaxPanel({
     miniMaxScheduler.value = settings.scheduler;
     miniMaxSteps.value = String(settings.steps);
     miniMaxDenoise.value = String(settings.denoise);
+    for (const { pass, enabled, video, audio } of miniMaxPassButtons.dmad?.sigmaControls || []) {
+      enabled.input.checked = Boolean(settings[`sigma_pass${pass}_enabled`]);
+      video.value = String(settings[`sigma_pass${pass}_video`]);
+      audio.value = String(settings[`sigma_pass${pass}_audio`]);
+      video.disabled = audio.disabled = !enabled.input.checked;
+    }
     miniMaxRefImageSize.value = settings.ref_image_size;
     miniMaxTwoPassRefImageSize.value = settings.ref_image_size;
     miniMaxThreePassRefImageSize.value = settings.ref_image_size;
-    miniMaxTwoPassLoraPicker.input.value = settings.two_pass_lora_name;
+    syncInstalledMiniMaxLoraPicker(miniMaxTwoPassLoraPicker, settings.two_pass_lora_name);
     miniMaxTwoPassLoraStrength.value = String(settings.two_pass_lora_strength);
     miniMaxTwoPassLoraStatus.textContent = "";
     miniMaxTwoPassLoraPreset.dataset.preset = String(settings.two_pass_lora_preset);
@@ -623,7 +665,9 @@ export function createMiniMaxPanel({
     miniMaxTwoPassTeDevice.value = settings.two_pass_te_speed_device;
     miniMaxTwoPassResizeMethod.value = settings.two_pass_final_resize_method;
     miniMaxTwoPassOutputCrf.value = String(settings.two_pass_output_crf);
-    miniMaxThreePassLoraPicker.input.value = settings.three_pass_lightx_lora_name;
+    miniMaxTwoPassChunking.value = settings.pass2_chunking;
+    miniMaxTwoPassChunkMinSeconds.value = String(settings.pass2_chunking_min_seconds);
+    syncInstalledMiniMaxLoraPicker(miniMaxThreePassLoraPicker, settings.three_pass_lightx_lora_name);
     miniMaxThreePassLoraStrength.value = String(settings.three_pass_lightx_lora_strength);
     miniMaxAdvancedVramPreset.value = settings.advanced_two_pass_vram_preset;
     twoPassControls.forEach((control) => {
@@ -670,7 +714,7 @@ export function createMiniMaxPanel({
     miniMaxLoraSlots.forEach((slot, index) => {
       const item = settings.loras?.[index] || {};
       slot.row.style.display = settings.use_loras && index < Number(settings.lora_count || 0) ? "grid" : "none";
-      slot.picker.input.value = item.name || slot.picker.input.value || "[none]";
+      syncInstalledMiniMaxLoraPicker(slot.picker, item.name || "[none]");
       slot.strength.value = String(item.strength ?? slot.strength.value ?? 1);
       slot.applyTo.value = ["both", "pass1", "pass2"].includes(item.apply_to) ? item.apply_to : "pass1";
     });
@@ -754,8 +798,45 @@ export function createMiniMaxPanel({
         button.style.color = active ? "#082f49" : "#f4f4f5";
       }
     }
-    // 2 Pass Advanced is not offered with RefMods.
-    const singleOrTwoPassOnly = refmodPipeline || ["image_to_video", "text_to_video"].includes(mode);
+    // The sampling method row (Standard / DMAD) sits under the pipeline and works with both.
+    const dmadUi = miniMaxPassButtons.dmad;
+    const dmadOn = Boolean(settings.use_dmad);
+    if (dmadUi) {
+      for (const button of dmadUi.buttons) {
+        const active = button.dataset.minimaxH3Sampling === (dmadOn ? "dmad" : "standard");
+        button.setAttribute("aria-pressed", String(active));
+        button.style.background = active ? "#06b6d4" : "#27272a";
+        button.style.borderColor = active ? "#0891b2" : "#3f3f46";
+        button.style.color = active ? "#082f49" : "#f4f4f5";
+      }
+      dmadUi.note.style.display = dmadOn ? "block" : "none";
+      // Steps per DMAD pass. They show the same values as the Sampler (single pass) and Pass 1 / Pass 2 step fields.
+      dmadUi.steps.style.display = dmadOn && !threePass ? "grid" : "none";
+      dmadUi.steps.style.gridTemplateColumns = twoPass ? "repeat(2,minmax(0,1fr))" : "minmax(0,1fr)";
+      for (const control of dmadUi.stepsControls) {
+        control.label.textContent = twoPass ? `Pass ${control.pass} steps` : "Steps";
+        control.field.style.display = control.pass === 2 && !twoPass ? "none" : "";
+        control.input.value = (twoPass ? twoPassControls[control.pass - 1].steps : miniMaxSteps).value;
+      }
+      // The pickers know the installed LoRAs once the list has loaded. Say so when a DMAD file is missing.
+      const installedLoras = (miniMaxTwoPassLoraPicker.options || []).map((name) => String(name).split(/[\\/]/).pop());
+      const missingDmad = !dmadOn ? [] : [
+        ...(installedLoras.includes(MINIMAX_H3_DMAD_LORA_NAME) ? [] : ["the DMAD LoRA"]),
+        ...(twoPass && !installedLoras.includes(MINIMAX_H3_DMAD_REFINER_LORA_NAME) ? ["the refiner LoRA"] : []),
+      ];
+      dmadUi.status.textContent = missingDmad.length
+        ? `Not found in models/loras: ${missingDmad.join(" and ")}. Open Models, then DMAD Models, to install ${missingDmad.length > 1 ? "them" : "it"}.`
+        : "";
+      dmadUi.status.style.display = missingDmad.length ? "block" : "none";
+      // Sigma shift works for Single and 2 Pass. Pass 2 only exists in 2 Pass.
+      dmadUi.sigmaSection.style.display = threePass ? "none" : "";
+      for (const control of dmadUi.sigmaControls) {
+        control.label.textContent = twoPass ? `Use sigma shift (pass ${control.pass})` : "Use sigma shift";
+        control.group.style.display = control.pass === 2 && !twoPass ? "none" : "flex";
+      }
+    }
+    // 2 Pass Advanced is not offered with RefMods or DMAD.
+    const singleOrTwoPassOnly = refmodPipeline || dmadOn || ["image_to_video", "text_to_video"].includes(mode);
     miniMaxPassButtons[2].style.display = singleOrTwoPassOnly ? "none" : "";
     miniMaxPassChooser.style.gridTemplateColumns = singleOrTwoPassOnly ? "repeat(2,minmax(0,1fr))" : "repeat(3,minmax(0,1fr))";
     miniMaxPassChooser.style.display = ["reference_to_video", "image_to_video", "text_to_video"].includes(mode) ? "grid" : "none";
@@ -897,6 +978,7 @@ export function createMiniMaxPanel({
   }
 
   return {
+    bypassMiniMaxPromptReferences,
     clearMiniMaxImageReferenceStartFrameOnModeSwitch, ensureMiniMaxSpeakerAssignments,
     isMiniMaxBuiltInSpeakerAssignmentMode, isMiniMaxSingerAssignmentMode, miniMaxH3ContinuityModeForSegment,
     miniMaxH3ContinuityReferenceReserved, miniMaxH3ModeForSegment, miniMaxH3SceneImageIsPromptInspiration,

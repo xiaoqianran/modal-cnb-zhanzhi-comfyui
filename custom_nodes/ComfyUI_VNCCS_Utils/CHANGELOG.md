@@ -1,3 +1,40 @@
+# Version 0.7.11
+
+## Pose Studio
+
+* **Capture Image Size.** Enable this setting to match the capture frame and exported image to the exact pixel dimensions of a connected `pose_image` or an imported image file. It also applies immediately when enabled after image analysis and is off by default. See [#124](https://github.com/AHEKOT/ComfyUI_VNCCS_Utils/issues/124).
+* **Character switching.** Each character keeps its own pose when switching between male and female models in Pose, Move, and Rotate modes. Fixes [#132](https://github.com/AHEKOT/ComfyUI_VNCCS_Utils/issues/132).
+* **SAM 3D Body pose transfer.** The MakeHuman rig uses SAM's native 3D joint positions and orientations to fit the head, neck, torso, and limbs. Changing age reapplies the imported pose to the updated body proportions.
+* **Consistent SAM framing.** Pose Studio preserves each pose's camera projection and character placement across page reloads, tab switches, and batch captures. The exported image uses the same framing as the preview.
+* **Text-to-pose API.** Generate an editable static pose from a text prompt using PoseScript and apply it to the active character in Pose Studio.
+
+## UniCanvas
+
+* **Sequential Qwen Image 2.1 batches.** Sample and decode images one at a time to reduce peak memory use. Progress covers the whole batch, and the ComfyUI `IMAGE` output returns individual images as a list.
+* **Qwen Image 2.1 KV cache controls.** Choose Auto, GPU, CPU, or Off for the cache device and Default, INT8, or INT4 for cache precision.
+
+# Version 0.7.10
+
+## UniCanvas
+
+* **Qwen Edit 2.1 Inpaint.** UniCanvas encodes the source image and applies a gradient mask at each sampling step. The pink mask overlay stays in the editor, and Qwen receives the prompt as written. Inpaint uses fixed full denoise (`1.0`).
+* **Inpaint references.** Uploaded images start at `<image1>`. **Use Layers** adds the clean canvas from the generation box after the uploads.
+* **Qwen Turbo sampling.** Inpaint uses the official Turbo checkpoint's noise schedule, with separate schedules for the base model and Viggle Turbo LoRA.
+* **Mask edge blending.** UniCanvas feathers the result up to 8 canvas pixels from the original selection edge at any inference scale.
+* **Editable generation box dimensions.** Click either number in the `width×height` display to enter an exact size in pixels. The box updates as you type and saves when the field loses focus. Press Esc to cancel the current edit.
+
+# Version 0.7.9
+
+## UniCanvas
+
+* **Qwen Edit 2.1 masked editing.** Qwen receives the original image from the generation box first, any user references next, and a copy of the original with the pink selection overlay last. UniCanvas appends the region instruction to the user's prompt and automatically refers to the overlay by its image number. The Outpaint LoRA is applied automatically only when extending the canvas.
+* **Masked result blending.** UniCanvas blends the result across an edge of up to 8 canvas pixels around the selection. Pixels beyond that edge stay intact at any inference scale. If the selection is too small for the working resolution, UniCanvas prompts you to increase **Inference Scale**.
+* **Pixel-precise generation box.** Move and resize the box in 1-pixel increments with **Snap to grid** off, in 64-pixel increments with it on, or in 8-pixel increments with Ctrl or Cmd while snapping. Inference dimensions still align to the model's grid.
+
+## Pose Studio
+
+* **SAM 3D Body shoulder alignment.** Pose import and mesh overlay fitting adjust the detected shoulder heights to match the target rig's proportions while preserving the captured shrug and the elbow and wrist targets.
+
 # Version 0.7.8
 
 ## Fixes

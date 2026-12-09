@@ -210,7 +210,7 @@ def _generate_builder_t2i_prompt(payload):
         raise ValueError("Enter scene notes or provide a reference image.")
 
     llm = _builder_local_llm(payload) if has_ref_image and text_runner not in _EXTERNAL_LLM_RUNNERS else None
-    model_file = _builder_local_model_file(payload, model_file)
+    model_file = _builder_local_model_file(payload, model_file, vision=has_ref_image)
     model_path = llm._resolve_dropdown_path(model_file, llm.MISSING_MODEL_OPTION) if llm else ""
     mmproj_file = _builder_local_mmproj_file(payload, mmproj_file)
     mmproj_path = _resolve_mmproj_dropdown_path(llm, mmproj_file) if llm else ""
@@ -451,7 +451,7 @@ def _edit_builder_image_prompt(payload):
             if not model_file.lower().endswith(".gguf"):
                 raise ValueError("The vision Gemma model field is not a GGUF model.")
             llm = _builder_local_llm(payload)
-            model_file = _builder_local_model_file(payload, model_file)
+            model_file = _builder_local_model_file(payload, model_file, vision=True)
             model_path = llm._resolve_dropdown_path(model_file, llm.MISSING_MODEL_OPTION)
             mmproj_file = _builder_local_mmproj_file(payload, mmproj_file)
             mmproj_path = _resolve_mmproj_dropdown_path(llm, mmproj_file)
@@ -597,7 +597,7 @@ def _generate_builder_reference_description(payload):
             instruction += f"\nUse this label only as the reference name if needed: {name_hint}"
 
     llm = _builder_local_llm(payload) if text_runner not in _EXTERNAL_LLM_RUNNERS else None
-    model_file = _builder_local_model_file(payload, model_file)
+    model_file = _builder_local_model_file(payload, model_file, vision=True)
     model_path = llm._resolve_dropdown_path(model_file, llm.MISSING_MODEL_OPTION) if llm else str(payload.get("lmstudio_model") or "").strip()
     mmproj_file = _builder_local_mmproj_file(payload, mmproj_file)
     mmproj_path = _resolve_mmproj_dropdown_path(llm, mmproj_file) if llm else ""
@@ -785,7 +785,7 @@ def _generate_flux_klein_prompt(payload):
     )
 
     llm = _builder_local_llm(payload) if text_runner not in _EXTERNAL_LLM_RUNNERS else None
-    model_file = _builder_local_model_file(payload, model_file)
+    model_file = _builder_local_model_file(payload, model_file, vision=True)
     model_path = llm._resolve_dropdown_path(model_file, llm.MISSING_MODEL_OPTION) if llm else str(payload.get("lmstudio_model") or "").strip()
     mmproj_file = _builder_local_mmproj_file(payload, mmproj_file)
     mmproj_path = _resolve_mmproj_dropdown_path(llm, mmproj_file) if llm else ""
@@ -879,7 +879,7 @@ def _analyze_builder_story_references(payload):
         raise ValueError("Add at least one Story Builder reference image first.")
     batches = [images[index:index + 4] for index in range(0, len(images), 4)]
     llm = _builder_local_llm(payload) if text_runner not in _EXTERNAL_LLM_RUNNERS else None
-    model_file = _builder_local_model_file(payload, model_file)
+    model_file = _builder_local_model_file(payload, model_file, vision=True)
     model_path = llm._resolve_dropdown_path(model_file, llm.MISSING_MODEL_OPTION) if llm else str(payload.get("lmstudio_model") or "").strip()
     mmproj_path = _resolve_mmproj_dropdown_path(llm, mmproj_file) if llm else ""
     n_ctx = int(payload.get("n_ctx") or 4096)
@@ -1194,7 +1194,7 @@ def _generate_nb_image_prompt(payload):
 
     combined_image = _combine_flux_ingredient_images(images)
     llm = _builder_local_llm(payload) if text_runner not in _EXTERNAL_LLM_RUNNERS else None
-    model_file = _builder_local_model_file(payload, model_file)
+    model_file = _builder_local_model_file(payload, model_file, vision=True)
     model_path = llm._resolve_dropdown_path(model_file, llm.MISSING_MODEL_OPTION) if llm else str(payload.get("lmstudio_model") or "").strip()
     mmproj_path = _resolve_mmproj_dropdown_path(llm, mmproj_file) if llm else ""
     try:
@@ -1571,11 +1571,18 @@ def _generate_flux_reference_locations(payload):
 
 
 def _generate_lm_scout_locations(payload):
-    """LM Extract: location scout over lyrics + scene text, steered by the style/theme field."""
+    """LM Extract: scout the saved story's places, or lyrics + scene text when there is no story."""
     model_file = str(payload.get("model_file", "") or "").strip()
     if not model_file and _llm_runner_from_payload(payload) not in _EXTERNAL_LLM_RUNNERS:
         raise ValueError("Choose a non-vision Gemma model first, or use LM Studio, LLM API, or your own server.")
     lyrics_text = str(payload.get("lyrics_text", "") or "").strip()
+    story_layer = payload.get("story_layer") or {}
+    story_text = "\n\n".join(
+        f"{label}:\n{str(story_layer.get(key) or '').strip()}"
+        for key, label in (("overall_story_idea", "Story idea"), ("user_story_arc", "Story arc"),
+                           ("song_story_brief", "Story brief"))
+        if str(story_layer.get(key) or "").strip()
+    )
     scene_lines = []
     for index, scene in enumerate(payload.get("scenes") or [], start=1):
         if not isinstance(scene, dict):
@@ -1584,8 +1591,8 @@ def _generate_lm_scout_locations(payload):
         notes = str(scene.get("notes", "") or "").strip()
         if concept or notes:
             scene_lines.append(f"Scene {index}: {concept}" + (f" | notes: {notes}" if notes else ""))
-    if not lyrics_text and not scene_lines:
-        raise ValueError("LM Extract needs lyrics, scene notes, or concept prompts first.")
+    if not story_text and not lyrics_text and not scene_lines:
+        raise ValueError("LM Extract needs a story, lyrics, scene notes, or concept prompts first.")
 
     style_theme = _clean_location_context_text(payload.get("style_theme", ""))
     subject_context = _clean_location_context_text(payload.get("subject_context", ""))
@@ -1595,12 +1602,22 @@ def _generate_lm_scout_locations(payload):
         if existing_name:
             existing_lines.append(f"- {existing_name}")
 
+    story_instruction = (
+        "STORY-FIRST OVERRIDE: Extract the physical places used in the saved story below. "
+        "The story is the narrative authority; lyrics supply mood only. Keep the story's place names "
+        "and visual details consistent. Create only the reusable locations the story needs; ignore the "
+        "18–22 count and do not invent unrelated places to fill it. Reuse existing user location names "
+        "when the story uses them, returning their descriptions for missing text. "
+        "Describe environments for reference images, without people or story actions.\n\n"
+        f"Saved story:\n{story_text}\n\n"
+    ) if story_text else ""
+    existing_label = "Existing user locations" if story_text else "Existing user locations (do not repeat these)"
     instruction = (
-        f"{_LM_LOCATION_SCOUT_INSTRUCTIONS}\n"
+        f"{_LM_LOCATION_SCOUT_INSTRUCTIONS}\n{story_instruction}"
         "--- PROJECT INPUTS ---\n\n"
         f"Style/theme notes:\n{style_theme or '(none)'}\n\n"
         f"Character notes:\n{subject_context or '(none)'}\n\n"
-        f"Existing user locations (do not repeat these):\n{chr(10).join(existing_lines) if existing_lines else '(none)'}\n\n"
+        f"{existing_label}:\n{chr(10).join(existing_lines) if existing_lines else '(none)'}\n\n"
         f"Scene concepts and notes (optional extra context):\n{chr(10).join(scene_lines) if scene_lines else '(none)'}\n\n"
         f"Song lyrics:\n{lyrics_text or '(none)'}"
     )
@@ -1867,7 +1884,8 @@ def _generate_flux_reference_subjects(payload):
     }
 
 
-def _generate_flux_reference_zimage_prompt(payload):
+def _generate_reference_image_prompt(payload):
+    """Write the text-to-image prompt of a subject or location reference card for any image engine, with the selected LLM runner."""
     model_file = str(payload.get("model_file", "") or "").strip()
     reference_type = str(payload.get("reference_type", "") or "").strip().lower()
     source_text = str(payload.get("source_text", "") or "").strip()
@@ -1950,3 +1968,7 @@ def _generate_flux_reference_zimage_prompt(payload):
         "runner": run_info.get("runner", "builtin"),
         "unloaded": run_info.get("unloaded", True),
     }
+
+
+# The name this had while only Z-Image used it. Older callers (and H3 Studio) still use it.
+_generate_flux_reference_zimage_prompt = _generate_reference_image_prompt

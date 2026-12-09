@@ -26,7 +26,9 @@ import { openProjectErrorLog, secretValues, setErrorLogContext } from "./error_l
 import { createExternalChangeSync } from "./external_changes.mjs";
 import { BUILDER_FONT_STACK, BUILDER_UI_VERSION } from "./constants.mjs";
 import {
+  bindLlmText,
   copyTextToClipboard,
+  llmText,
   makeButton,
   makeField,
   makeSettingsPanel,
@@ -36,7 +38,8 @@ import {
   setWidgetValue,
   toast,
 } from "./controls.mjs";
-import { pickProjectSessionFile, showInfoModal, showLastProgressWindow, showLoadProjectModal, showTextInputModal } from "./dialogs.mjs";
+import { pickProjectSessionFile, showInfoModal, showLastProgressWindow, showLoadProjectModal, showModelDownloadModal, showTextInputModal } from "./dialogs.mjs";
+import { addMossImageOption, createMossImagePanel, MOSS_PANEL_LABEL } from "./moss_image_panel.mjs";
 import { cloneMiniMaxH3Settings } from "./minimax_h3.mjs";
 import { DEFAULT_KREA2_REFERENCE_SETTINGS } from "./models.mjs";
 import { defaultNotificationSettings } from "./notifications.mjs";
@@ -128,9 +131,12 @@ import { createWizardBridge } from "./wizard_bridge.mjs";
 import { createStoryboardBridge } from "./storyboard_bridge.mjs";
 import { wirePanelButtons, wireReferenceControls, wireSceneInputs } from "./inspector_events.mjs";
 import { buildProjectControls, buildTopbar, createFullscreen, wireToolbar } from "./toolbar.mjs";
+import { wireThumbnail } from "./thumbnail.mjs";
+import { normalizeThumbnailIntro } from "./thumbnail_state.mjs";
 import { wireTimelineControls } from "./timeline_events.mjs";
 import { wireKeyboardShortcuts } from "./keyboard_shortcuts.mjs";
 import { buildUpdateBanner, createWhatsNewModal } from "./update_banner.mjs";
+import { startCustomNodesCheck } from "./startup_node_check.mjs";
 import { buildLeftPanel } from "./left_panel.mjs";
 import { createSession } from "./session.mjs";
 import { createSceneOutput } from "./scene_output.mjs";
@@ -230,6 +236,7 @@ export function openBuilder(node, options = {}) {
     builderLifecycle.resourceResizeObserver?.disconnect();
     window.removeEventListener("vrgdg:builder-toast", toastNotificationHandler);
     window.removeEventListener("vrgdg:builder-session-saved", videoModeSavedHandler);
+    if (builderLifecycle.modelsChangedHandler) window.removeEventListener("vrgdg-models-changed", builderLifecycle.modelsChangedHandler);
     builderLifecycle.disposeLlmSetup?.();
     builderLifecycle.disposeErrorLog?.();
     builderLifecycle.externalChangeSync?.dispose();
@@ -246,8 +253,8 @@ export function openBuilder(node, options = {}) {
     lyricMapperButton, menuDropdown, pollBuilderResources, positionBuilderETA, positionBuilderResourceMonitor,
     projectBatchButton, projectVideoEngineBadge, promptCreatorButton, promptOptionsButton, renderAllButton,
     renderLogButton, sendToPromptCreatorButton, slideshowPreviewButton, stitchPreviewButton,
-    syncWorkflowActionOrder, stopWorkflowButton, storyboardBuilderButton, updateV10Button, updateV10HintButton,
-    wizardButton, zEnhanceAllButton, zEnhanceAllToolButton, zImageAllButton,
+    syncWorkflowActionOrder, stopWorkflowButton, storyboardBuilderButton, thumbnailButton, updateV10Button,
+    updateV10HintButton, wizardButton, zEnhanceAllButton, zEnhanceAllToolButton, zImageAllButton,
   } = buildTopbar({
     autoSaveControl, branchProjectButton, builderETAState, builderLifecycle, closeBuilderNow, closeButton,
     exportProjectButton, fullscreenButton, importProjectButton, loadLastProjectButton, loadSessionButton,
@@ -770,6 +777,7 @@ export function openBuilder(node, options = {}) {
     miniMaxTwoPassLoraLayout, miniMaxTwoPassLoraPicker, miniMaxTwoPassLoraPreset,
     miniMaxTwoPassLoraPresetButtons, miniMaxTwoPassLoraPresetField, miniMaxTwoPassLoraSection,
     miniMaxTwoPassLoraStatus, miniMaxTwoPassLoraStrength, miniMaxTwoPassOutputCrf, miniMaxTwoPassRefImageSize,
+    miniMaxTwoPassChunking, miniMaxTwoPassChunkMinSeconds,
     miniMaxTwoPassResizeMethod, miniMaxTwoPassSettings, miniMaxTwoPassTeCacheDepth, miniMaxTwoPassTeDevice,
     miniMaxTwoPassTeEnd, miniMaxTwoPassTeMcs, miniMaxTwoPassTeProcessingControl, miniMaxTwoPassTeStart,
     miniMaxTwoPassUseFastVaeDecode, miniMaxUseCurrentSceneVideoButton, miniMaxUseLoras,
@@ -914,6 +922,7 @@ export function openBuilder(node, options = {}) {
   positionBuilderResourceMonitor();
   void pollBuilderResources();
   refreshV10UpdateStatus();
+  startCustomNodesCheck({ isOpen: () => overlay.isConnected });
   installFileDropNavigationGuard(shell);
   window.VRGDG_UIThemes?.registerRoot?.(overlay);
 
@@ -967,6 +976,11 @@ export function openBuilder(node, options = {}) {
     overlayLayerTrack: normalizeOverlayLayerTrack(),
     overlayLayers: [],
     overlayAvailable: false,
+    thumbnailIntro: normalizeThumbnailIntro(),
+    thumbnailAvailable: false,
+    thumbnailFrameAvailable: false,
+    thumbnailOverlayAvailable: false,
+    thumbnailApiImage: null,
     activeOverlayId: "",
     overlayLaneOpen: false,
     sceneTransitions: [],
@@ -1055,6 +1069,7 @@ export function openBuilder(node, options = {}) {
     qwenModelFile: "",
     qwenMmprojFile: "",
     gemmaModelFile: "",
+    gemmaVisionModelFile: "same",
     gemmaContextLimit: 16384,
     gemmaOutputTokenLimit: 16384,
     gemmaGpuLayers: 99,
@@ -1118,6 +1133,7 @@ export function openBuilder(node, options = {}) {
     builderStoryLayer: normalizeBuilderStoryLayer({}),
     builderStoryboardDefaults: normalizeBuilderStoryboardDefaults({}),
     autoBuildPreparation: normalizeAutoBuildPreparation({}),
+    autoBuildDraft: null,
     wizardBetaDraft: null,
     postProcessTab: "luts",
     adjustLivePreview: false,
@@ -1401,6 +1417,7 @@ export function openBuilder(node, options = {}) {
   });
 
   const {
+    bypassMiniMaxPromptReferences,
     clearMiniMaxImageReferenceStartFrameOnModeSwitch, ensureMiniMaxSpeakerAssignments,
     isMiniMaxBuiltInSpeakerAssignmentMode, isMiniMaxSingerAssignmentMode, miniMaxH3ContinuityModeForSegment,
     miniMaxH3ContinuityReferenceReserved, miniMaxH3ModeForSegment, miniMaxH3SceneImageIsPromptInspiration,
@@ -1442,6 +1459,7 @@ export function openBuilder(node, options = {}) {
     miniMaxTwoPassLatentUpscalerPicker, miniMaxTwoPassLoraLayout, miniMaxTwoPassLoraPicker,
     miniMaxTwoPassLoraPreset, miniMaxTwoPassLoraPresetButtons, miniMaxTwoPassLoraPresetField,
     miniMaxTwoPassLoraSection, miniMaxTwoPassLoraStatus, miniMaxTwoPassLoraStrength, miniMaxTwoPassOutputCrf,
+    miniMaxTwoPassChunking, miniMaxTwoPassChunkMinSeconds,
     miniMaxTwoPassRefImageSize, miniMaxTwoPassResizeMethod, miniMaxTwoPassSettings,
     miniMaxTwoPassTeCacheDepth, miniMaxTwoPassTeDevice, miniMaxTwoPassTeEnd, miniMaxTwoPassTeMcs,
     miniMaxTwoPassTeProcessingControl, miniMaxTwoPassTeStart, miniMaxTwoPassUseFastVaeDecode, miniMaxUseLoras,
@@ -1459,6 +1477,7 @@ export function openBuilder(node, options = {}) {
     prepareSceneAudioClipForTimestamping: (...args) => prepareSceneAudioClipForTimestamping(...args),
     miniMaxH3PromptCharacterBudget: (...args) => miniMaxH3PromptCharacterBudget(...args),
     miniMaxPromptReferenceMismatch: (...args) => miniMaxPromptReferenceMismatch(...args),
+    miniMaxPromptReferenceSignature: (...args) => miniMaxPromptReferenceSignature(...args),
     render: (...args) => render(...args),
     activateGlobalTimelineAudioPlayback: (...args) => activateGlobalTimelineAudioPlayback(...args),
     activeSegment: (...args) => activeSegment(...args),
@@ -2218,6 +2237,7 @@ export function openBuilder(node, options = {}) {
     miniMaxOrderedImageReferenceItemsForSegment: (...args) => miniMaxOrderedImageReferenceItemsForSegment(...args),
     miniMaxReferenceBuilderImagePathsForSegment: (...args) => miniMaxReferenceBuilderImagePathsForSegment(...args),
     miniMaxReferencePurposeText: (...args) => miniMaxReferencePurposeText(...args),
+    miniMaxRefmodItemsForSegment: (...args) => miniMaxRefmodItemsForSegment(...args),
     miniMaxH3FrameContinuityPromptEnabled: (...args) => miniMaxH3FrameContinuityPromptEnabled(...args),
   });
 
@@ -2280,16 +2300,18 @@ export function openBuilder(node, options = {}) {
     assertMiniMaxH3ReferenceCapacity, assertMiniMaxH3ReferenceDescriptionsReady,
     fluxReferenceContextForSegment, miniMaxDesiredReferenceKeysForSegment, miniMaxH3ReferenceCapacityStatus,
     miniMaxOrderedImageReferenceItemsForSegment, miniMaxReferenceBuilderImagePathsForSegment,
-    miniMaxReferenceKeysForSegment, miniMaxReferencePurposeText, nbReferenceContextForSegment,
+    miniMaxReferenceKeysForSegment, miniMaxReferencePurposeText, miniMaxRefmodItemsForSegment, nbReferenceContextForSegment,
     openMiniMaxReferenceSelector, referenceBuilderSubjectItemsForSegment, rtvReferencesForSegment,
   } = createMiniMaxReferences({
     activeSegment, autoSaveSessionQuiet, currentVideoMode, firstLastFrameResolvedEndImageSource,
     logicalExtraSubjectsForScene, logicalReferenceSubjects, logicalSubjectIdsForScene,
     miniMaxH3ContinuityReferenceReserved, miniMaxH3ImageReferencePromptItems, miniMaxH3ModeForSegment,
     miniMaxH3SceneImageIsPromptInspiration, miniMaxH3StartFrameCharacterInfluenceForSegment,
+    miniMaxH3SettingsForSegment: (...args) => miniMaxH3SettingsForSegment(...args),
     openReferenceBuilderTargetChooser, pushHistory, requireActiveSegment, rtvReferenceBehaviorForSegment,
     rtvSceneImageAnchorPayload, sceneDisplayName, sceneReferenceMapValue, segmentImageSource,
     segmentIndexInfo, state, syncMiniMaxReferenceButtons, updateMiniMaxPromptCharacterStatus,
+    hasLockedVideo, normalizeSegments, render: (...args) => render(...args),
   });
 
   const { openPromptOptionsModal, runConceptPromptCreator, runMotionNoteCreator } = createPromptCreators({
@@ -2490,7 +2512,7 @@ export function openBuilder(node, options = {}) {
     idLoraSceneContext, loadDirtyLatentBadges, ltx25RtvSceneOrdinal, miniMaxH3ContinuityModeForSegment,
     miniMaxH3ModeForSegment, miniMaxH3PromptVisionImages, miniMaxH3SceneImageIsPromptInspiration,
     miniMaxH3SettingsForSegment, miniMaxOrderedImageReferenceItemsForSegment, miniMaxPrompt,
-    miniMaxPromptReferenceMismatch, miniMaxReferenceKeysForSegment, miniMaxRenderReferenceImagePaths,
+    miniMaxPromptReferenceMismatch, miniMaxReferenceKeysForSegment, miniMaxRefmodItemsForSegment, miniMaxRenderReferenceImagePaths,
     miniMaxSceneVideoButtons, nextOverlaySlotNumber, persistIngredientsSheetImages,
     prepareFLFRenderedFrameNextScene, previousAutoChainSourceSegment, projectInput, promptRunnerActionName,
     pushHistory, render, renderList, requireActiveSegment, rtvReferencesForSegment,
@@ -2541,15 +2563,30 @@ export function openBuilder(node, options = {}) {
     autoSaveSessionQuiet, createProgressWindow, saveSession, state, syncBuilderLlmModelSelectsFromRunner,
     mmprojSelect, t2iTextGemmaModelSelect, textGemmaRunnerPayload, updatePromptRunnerButtonLabels,
   });
+  const currentLlmRunnerPayload = () => ({
+    ...textGemmaRunnerPayload(),
+    model_file: state.textGemmaRunner === "qwen_local" ? state.qwenModelFile || ""
+      : state.gemmaModelFile || t2iTextGemmaModelSelect.value || referenceDescriptionVisionModel(),
+    mmproj_file: state.textGemmaRunner === "qwen_local" ? state.qwenMmprojFile || "" : referenceDescriptionMmproj(),
+  });
   builderLifecycle.disposeLlmSetup = registerLlmSetup(createLlmSetup({
     openRunner: openGemmaRunnerModal,
-    getRunnerPayload: () => ({
-      ...textGemmaRunnerPayload(),
-      model_file: state.textGemmaRunner === "qwen_local" ? state.qwenModelFile || ""
-        : state.gemmaModelFile || t2iTextGemmaModelSelect.value || referenceDescriptionVisionModel(),
-      mmproj_file: state.textGemmaRunner === "qwen_local" ? state.qwenMmprojFile || "" : referenceDescriptionMmproj(),
-    }),
+    getRunnerPayload: currentLlmRunnerPayload,
   }));
+  wireThumbnail({
+    button: thumbnailButton, state, projectInput, createProgressWindow,
+    runnerPayload: currentLlmRunnerPayload,
+    sceneImagePath: (segment) => selectedSegmentImagePath(segment),
+    sceneVideoPath: (segment) => selectedSegmentVideoPath(segment),
+    sceneLabel: (segment, index) => sceneDisplayName(segment, index),
+    // The settings the Builder holds for each image workflow that needs any (Qwen Image Edit picks its own models). Browser AI uses the
+    // timeouts and the login of the Image panel, and the site of the engine chosen in the dialog.
+    engineSettings: (engine) => ({
+      nano_banana: () => state.nbImageSettings,
+      browser_ai: () => state.flowGptBrowserSettings,
+    })[engine]?.(),
+    save: () => autoSaveSessionQuiet("Thumbnail"),
+  });
 
   const {
     buildFullFLFVideoPipeline, buildFullVideoPipeline, buildIndependentFLFPairs, createEndFramesAllScenes,
@@ -2575,7 +2612,7 @@ export function openBuilder(node, options = {}) {
     hasFirstLastFrameEndImage, i2vAllScenes, i2vAutoChainEnabled, i2vTextGemmaModelSelect,
     imageAllSegmentsForMode, imageModeDisplayLabel, imageModeImg2ImgContinuityLabel,
     imageModeSupportsImg2ImgContinuity, img2imgContinuityEnabled, krea2TwoPassCreateButtons,
-    krea2TwoPassCreateT2IButton, miniMaxBatchReferenceProblems, miniMaxH3ModeForSegment,
+    krea2TwoPassCreateT2IButton, bypassMiniMaxPromptReferences, miniMaxBatchReferenceProblems, miniMaxH3ModeForSegment, miniMaxH3SettingsForSegment,
     miniMaxSceneVideoButtons, nbCreateButtons, persistRenderLog, prepareAutoChainedNextScene,
     prepareAutoImg2ImgContinuityForScene, prepareFLFRenderedFrameNextScene, prepareSceneAudioMix,
     previousAutoChainSourceSegment, previousSceneStartImageIngredient, projectInput, pushHistory,
@@ -2633,13 +2670,13 @@ export function openBuilder(node, options = {}) {
   const { openAutoBuildModal } = createAutoBuild({
     allEditableSegments, applyBulkSegmentTimings, assertBatchNotStopped,
     assertMiniMaxH3ReferenceDescriptionsReady, audio, audioInput, autoSaveSessionQuiet,
-    chooseProjectAudioFile, createProgressWindow, describeReferenceImageWithGemma, gemmaRunnerLabel,
+    chooseProjectAudioFile, createProgressWindow, describeReferenceImageWithGemma, ensureAutoTimedSingerCuesBeforePrompt, gemmaRunnerLabel,
     gemmaRunnerLine, gemmaVideoAllTextOnly, llmApiVisionModelSelected, miniMaxH3PromptVisionImagesForRunner,
     miniMaxOrderedImageReferenceItemsForSegment, newProject, openGemmaRunnerModal,
     openStoryboardBuilderFromProject, projectInput, pushHistory, render, runMiniMaxH3PromptGeneration,
     saveGemmaJunkDebug, saveSession, sceneDisplayName, sceneReferenceMapArray, state,
     syncI2VVideoSettingsPanel, syncInspector, syncProjectVideoEngineUI, syncVideoModePanel,
-    syncVideoTypeControl, transcribeExistingScenesWithOptions,
+    syncVideoTypeControl, textGemmaRunnerPayload, transcribeExistingScenesWithOptions,
     sceneDefaultsPromptOptions: (...args) => sceneDefaultsPromptOptions(...args),
   });
 
@@ -2720,8 +2757,8 @@ export function openBuilder(node, options = {}) {
 
   function wrapCreateSceneVideoActions(button) {
     const quickButton = makeButton("✨▶", "primary");
-    quickButton.title = "Run Gemma for the current video mode, then immediately create the scene video without stopping for prompt review.";
-    quickButton.setAttribute("aria-label", "Run Gemma then create scene video");
+    bindLlmText(quickButton, "title", "Run Gemma for the current video mode, then immediately create the scene video without stopping for prompt review.");
+    quickButton.setAttribute("aria-label", llmText("Run Gemma then create scene video"));
     quickButton.style.cssText = "flex:0 0 42px;min-width:42px;padding-left:8px;padding-right:8px;";
     button.style.flex = "1 1 auto";
     gemmaThenCreateVideoButtons.push(quickButton);
@@ -3064,8 +3101,12 @@ export function openBuilder(node, options = {}) {
     useSceneMiniMaxH3Settings, useSceneNBImageSettings, useSceneZImageSettings, useT2VVisionReference,
     useVisionReference,
   });
+  // MOSS-Image has its models and settings in Models > Select models. The Image tab's model list opens that dialog on its tab.
+  const mossImagePanel = createMossImagePanel();
+  const modelSelections = [videoSubTabs.modelSelection, miniMaxSubTabs.modelSelection, ...imageModelSelections, mossImagePanel.modelSelection];
+  addMossImageOption(imageModelSelect, () => showModelDownloadModal({ modelSelections, select: MOSS_PANEL_LABEL }));
   wireToolbar({
-    modelSelections: [videoSubTabs.modelSelection, miniMaxSubTabs.modelSelection, ...imageModelSelections],
+    modelSelections,
     render,
     activeSegment, addOverlaySegment, addOverlaySegmentButton, addSegment, addSegmentButton,
     addTimelineMarkerButton, addTimelineMarkerFromSelection, applyBuilderFullscreen, autoBuildButton,
@@ -3167,6 +3208,14 @@ export function openBuilder(node, options = {}) {
     segmentTrack, snapSceneEdgeToNearestBeat, undo,
   });
 
+  // The Models dialog (the Dmad Models tab, the MOSS-Image Edit LoRA button) finished installing a file: reload the LoRA lists so the
+  // pickers, the DMAD "not found" note and the MOSS-Image tab see it.
+  builderLifecycle.modelsChangedHandler = () => {
+    refreshLoraChoices().then(() => syncMiniMaxH3Panel()).catch(() => null);
+    mossImagePanel.refresh();
+  };
+  window.addEventListener("vrgdg-models-changed", builderLifecycle.modelsChangedHandler);
+
   loadCustomModelRootSetting().finally(() => {
     refreshGemmaChoices().catch((error) => {
       toast(`Could not load Gemma model choices:\n${String(error?.message || error)}`, true);
@@ -3221,6 +3270,7 @@ export function openBuilder(node, options = {}) {
     miniMaxTwoPassLatentUpscalerPicker, miniMaxTwoPassLoraPicker, miniMaxTwoPassLoraPreset,
     miniMaxTwoPassLoraPresetButtons, miniMaxTwoPassLoraStatus, miniMaxTwoPassLoraStrength,
     miniMaxTwoPassOutputCrf, miniMaxTwoPassRefImageSize, miniMaxTwoPassResizeMethod,
+    miniMaxTwoPassChunking, miniMaxTwoPassChunkMinSeconds,
     miniMaxTwoPassTeCacheDepth, miniMaxTwoPassTeDevice, miniMaxTwoPassTeEnd, miniMaxTwoPassTeMcs,
     miniMaxTwoPassTeProcessingControl, miniMaxTwoPassTeStart, miniMaxTwoPassUseFastVaeDecode,
     miniMaxUseCurrentSceneVideoButton, miniMaxUseLoras, miniMaxVideoReferenceRows,

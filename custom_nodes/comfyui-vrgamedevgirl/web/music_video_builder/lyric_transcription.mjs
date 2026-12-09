@@ -1,5 +1,5 @@
 import { postJson, queueWorkflowPrompt, waitForText } from "./comfy_api.mjs";
-import { makeButton, makeCheckbox, makeField, makeInput, makeSelect, normalizeVideoType, toast } from "./controls.mjs";
+import { llmText, makeButton, makeCheckbox, makeField, makeInput, makeSelect, normalizeVideoType, toast } from "./controls.mjs";
 import {
   assertNoBundledReferenceLyrics,
   cleanTimestampedLyricText,
@@ -17,7 +17,7 @@ import { normalizedLyricMatchText, normalizeFluxReferenceBuilder, normalizeLyric
 import { newSegment, sortSegments } from "./segments.mjs";
 import { audioChunkDuration, audioSourceStart, timelineSegmentDuration } from "./timeline_state.mjs";
 
-export async function runTimestampedCueWorkflow(audioPath, referenceLyrics, progress = null, maxSceneSeconds = 8) {
+export async function runTimestampedCueWorkflow(audioPath, referenceLyrics, progress = null, maxSceneSeconds = 8, unloadAfter = true) {
   progress?.set("Building Stable-ts timestamp workflow...", 22);
   const built = await postJson("/vrgdg/workflow_runner/build_timestamped_transcribe_prompt", {
     audio_path: audioPath,
@@ -31,6 +31,7 @@ export async function runTimestampedCueWorkflow(audioPath, referenceLyrics, prog
     max_scene_seconds: Math.max(1, Number(maxSceneSeconds || 8)),
     vocal_tail_padding_seconds: 0.0,
     model_name: "large-v3",
+    unload_after: unloadAfter,
   }, 60000);
   progress?.set("Queueing Stable-ts timestamp workflow...", 32);
   const queued = await queueWorkflowPrompt(built.prompt, {
@@ -64,7 +65,7 @@ function confirmParenthesizedReferenceLyrics(value) {
 }
 
 function timestampedLyricsHintHtml() {
-  return `
+  return llmText(`
       <div style="display:flex;flex-direction:column;gap:10px;font-size:12px;line-height:1.45;color:#cbd5e1;">
         <div><strong style="color:#cffafe;">Language</strong><br>Whisper/stable-ts language hint. Use <code>english</code> for English songs. Use <code>auto</code> if you do not know the language, but a specific language is usually more stable.</div>
         <div><strong style="color:#cffafe;">Segment mode</strong><br>
@@ -83,7 +84,7 @@ function timestampedLyricsHintHtml() {
         <div><strong style="color:#cffafe;">Vocal tail padding</strong><br>Adds a small amount of time after the final detected word in a vocal chunk so sung/held last words do not feel cut off. It is clamped before the next vocal word.</div>
         <div><strong style="color:#cffafe;">Manual instrumental sections</strong><br>Only <code>[instrumental]</code> or <code>[instrumental break]</code> on its own line forces a no-vocal section. <code>[intro]</code>, <code>[outro]</code>, and <code>[break]</code> are section headers only because those sections may contain lyrics. Blank lines are just spacing/stanza separators.</div>
       </div>
-    `;
+    `);
 }
 
 function stripWizardParenthesisCharacters(value) {
@@ -674,13 +675,15 @@ export function createLyricTranscription({
           continue;
         }
         try {
-          const timed = await ensureAutoTimedSingerCuesBeforePrompt(segment, { force: true });
+          const timed = await ensureAutoTimedSingerCuesBeforePrompt(segment, { force: true, unloadAfter: false });
           if (timed) completed += 1;
           else failures.push(`${sceneDisplayName(segment, segmentIndexInfo(segment).index)}: no usable lyric timing was created.`);
         } catch (error) {
           failures.push(String(error?.message || error));
         }
       }
+      // Whisper stayed loaded across the scenes; free it now.
+      await postJson("/vrgdg/music_builder/clear_memory_direct", {}, 120000);
       renderMiniMaxSpeakerAssignmentPanel();
       syncInspector();
       render();
@@ -1582,7 +1585,7 @@ export function createLyricTranscription({
     return String(prepared.audio_path || "").trim();
   }
 
-  async function autoTimeMiniMaxSingerCuesForSegment(segment) {
+  async function autoTimeMiniMaxSingerCuesForSegment(segment, options = {}) {
     if (!segment) return false;
     const progress = createProgressWindow("Auto Time Singer Cues");
     try {
@@ -1598,7 +1601,7 @@ export function createLyricTranscription({
       progress.set("Preparing lyric cue text...", 5);
       const referenceLyrics = vocalCues.map((cue) => flattenLyricForPrompt(cue.text)).filter(Boolean).join("\n");
       const audioPath = await prepareSceneAudioClipForTimestamping(segment, progress);
-      const payload = await runTimestampedCueWorkflow(audioPath, referenceLyrics, progress, timelineSegmentDuration(segment));
+      const payload = await runTimestampedCueWorkflow(audioPath, referenceLyrics, progress, timelineSegmentDuration(segment), options.unloadAfter !== false);
       const timestamped = timestampedCueSegments(payload);
       if (!timestamped.length) throw new Error("Stable-ts did not return usable cue timestamps for this scene.");
       progress.set("Applying timestamped cue rows...", 88);

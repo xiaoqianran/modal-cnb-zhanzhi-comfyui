@@ -18,7 +18,8 @@ from .utils.common import (
     REQUEST_PREFIX, WARN_PREFIX,
     _ANSI_CLEAR_EOL,
     # 统一日志函数和常量
-    log_prepare, TASK_TRANSLATE, TASK_EXPAND, TASK_IMAGE_CAPTION, SOURCE_FRONTEND
+    log_prepare, TASK_TRANSLATE, TASK_EXPAND, TASK_IMAGE_CAPTION, SOURCE_FRONTEND,
+    get_plugin_version
 )
 from .utils.video import extract_frame_by_index, get_video_frame_info
 
@@ -68,6 +69,13 @@ def get_result_text(result):
     if 'text' in result and isinstance(result['text'], str):
         return result['text']
     return ''
+
+# ---插件元信息只读API---
+
+@PromptServer.instance.routes.get(f'{API_PREFIX}/version')
+async def get_version_info(request):
+    """获取当前插件版本号（从 pyproject.toml 只读缓存返回）"""
+    return web.json_response({"version": get_plugin_version()})
 
 # ---流式进度设置API---
 
@@ -794,7 +802,15 @@ async def get_tags_csv(request):
             return web.json_response({"success": False, "error": "无效的文件名"}, status=400)
         
         tags_data = config_manager.load_tags_csv(filename)
-        return web.json_response({"success": True, "data": tags_data})
+        return web.json_response(
+            {"success": True, "data": tags_data},
+            # FIXME #81暫時處裡，防止請求被快取(但根本問題尚需優化)
+            headers={
+                "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                "Pragma": "no-cache",
+                "Expires": "0"
+            }
+        )
     except Exception as e:
         print(f"{ERROR_PREFIX} 加载CSV标签文件失败 | 错误:{str(e)}")
         return web.json_response({"success": False, "error": str(e)}, status=500)

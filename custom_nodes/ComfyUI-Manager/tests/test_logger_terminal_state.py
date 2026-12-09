@@ -12,6 +12,7 @@ import io
 import logging
 import os
 import re
+import sys
 import textwrap
 import threading
 from pathlib import Path
@@ -87,10 +88,11 @@ def assigned(name):
                 if isinstance(n, ast.Assign) and [t.id for t in n.targets if isinstance(t, ast.Name)] == [name])
 
 
-def writing_loggers(stdout, stderr, log_file):
+def writing_loggers(stdout, stderr, log_file, strip=True):
     return loggers(stdout, stderr, log_file=log_file, log_lock=threading.Lock(), std_log_lock=threading.Lock(),
                    current_timestamp=lambda: "12:00:00", write_stdout=stdout.write, write_stderr=stderr.write,
-                   re=re, pat_tqdm=assigned("pat_tqdm"), message_collapses=[], is_start_mode=False)
+                   re=re, pat_tqdm=assigned("pat_tqdm"), pat_ansi=assigned("pat_ansi"),
+                   strip_ansi_file_logging=strip, message_collapses=[], is_start_mode=False)
 
 
 def recording_stream():
@@ -98,10 +100,10 @@ def recording_stream():
     return SimpleNamespace(write=written.append, flush=lambda: None), written
 
 
-def writing_logger(log_file):
+def writing_logger(log_file, strip=True):
     """The stderr logger with what its writes need, and the list of what reached the console."""
     stream, console = recording_stream()
-    _, err = writing_loggers(stream, stream, log_file)
+    _, err = writing_loggers(stream, stream, log_file, strip)
     return err, console
 
 
@@ -270,6 +272,20 @@ def test_open_log_file_gets_what_is_written():
     assert console == ["first\n"]
 
 
+@pytest.mark.parametrize("strip, file_text", [
+    (True, "colored\n"),
+    (False, "\x1b[32mcolored\x1b[0m\n"),
+])
+def test_file_logging_strips_ansi_codes_and_the_console_keeps_them(strip, file_text):
+    log_file = LogFile()
+    logger, console = writing_logger(log_file, strip)
+
+    logger.sync_write("\x1b[32mcolored\x1b[0m\n")
+
+    assert log_file.written == [file_text]
+    assert console == ["\x1b[32mcolored\x1b[0m\n"]
+
+
 def test_closed_log_file_is_left_alone():
     log_file = LogFile(closed=True)
     logger, console = writing_logger(log_file)
@@ -413,3 +429,48 @@ def test_record_that_cannot_be_formatted_is_logged_and_does_not_fail_once_the_co
     handler.emit(logging.LogRecord("root", logging.INFO, "a_node.py", 7, "two values\n%s %s", ("only one",), None))
 
     assert len(log_file.written) == 1 and "a_node.py:7" in log_file.written[0]
+
+
+def raised(error):
+    try:
+        raise error
+    except type(error):
+        return sys.exc_info()
+
+
+def test_record_of_logging_exception_keeps_its_traceback_in_the_log_file():
+    """logging.exception attaches the traceback as exc_info, beside the message: a log file that took
+    only the message kept "Permission denied" alone, with no file and no line that raised it."""
+    console, shown = recording_stream()
+    log_file = LogFile()
+    handler = logging_handler(console, log_file)
+
+    handler.emit(logging.LogRecord("root", logging.ERROR, "a_node.py", 7, "Failed to prepare %r", ("a graph",),
+                                   raised(PermissionError(13, "Permission denied"))))
+
+    written = "".join(log_file.written)
+    assert written.startswith("Failed to prepare 'a graph'\nTraceback (most recent call last):\n")
+    assert "in raised" in written and written.endswith("PermissionError: [Errno 13] Permission denied\n")
+    assert shown == []
+
+
+def test_record_with_its_stack_keeps_the_stack_in_the_log_file():
+    console, _ = recording_stream()
+    log_file = LogFile()
+    handler = logging_handler(console, log_file)
+    record = logging.LogRecord("root", logging.WARNING, "a_node.py", 7, "slow", (), None, sinfo="Stack (most recent call last):\n  here")
+
+    handler.emit(record)
+
+    assert "".join(log_file.written) == "slow\nStack (most recent call last):\n  here\n"
+
+
+def test_record_whose_traceback_cannot_be_formatted_is_logged_and_does_not_fail():
+    console, shown = recording_stream()
+    log_file = LogFile()
+    handler = logging_handler(console, log_file)
+
+    handler.emit(logging.LogRecord("root", logging.ERROR, "a_node.py", 7, "Failed to prepare", (), True))
+
+    assert log_file.written == ["Failed to prepare\n<<logging error>>: the traceback of a_node.py:7 - TypeError\n"]
+    assert shown == []

@@ -8,6 +8,7 @@ from . import config
 from PIL import Image
 import comfy
 import time
+import math
 import logging
 
 
@@ -418,7 +419,20 @@ def _gaussian_kernel(kernel_size, sigma):
     return kernel / kernel.sum()
 
 
-def tensor_gaussian_blur_mask(mask, kernel_size, sigma=10.0):
+def _feather_reach(masks, reach):
+    peak = masks.amax(dim=(1, 2), keepdim=True)
+    for solid, body in zip((masks > 0.99 * peak).cpu().numpy().astype(np.uint8), (masks > 0.01 * peak).cpu().numpy()):
+        count, labels = cv2.connectedComponents(solid)
+        if count > 1:
+            depth = torch.from_numpy(cv2.distanceTransform(solid, cv2.DIST_C, 3))
+            deepest = torch.zeros(count).scatter_reduce(0, torch.from_numpy(labels).flatten().long(), depth.flatten(), 'amax')
+            rows, columns = np.flatnonzero(body.any(axis=1)), np.flatnonzero(body.any(axis=0))
+            margins = [rows[0], body.shape[0] - 1 - rows[-1], columns[0], body.shape[1] - 1 - columns[-1]]
+            reach = min([reach, deepest[1:].min().item() - 1] + [margin - 1 for margin in margins if margin > 0])
+    return max(30, int(reach))
+
+
+def tensor_gaussian_blur_mask(mask, kernel_size, sigma=None):
     if isinstance(mask, np.ndarray):
         mask = torch.from_numpy(mask)
 
@@ -442,12 +456,23 @@ def tensor_gaussian_blur_mask(mask, kernel_size, sigma=10.0):
         if kernel_size < 3:
             return mask
 
+    wide = sigma is None and kernel_size > 61 and mask.is_floating_point()
+    if wide:
+        reach = _feather_reach(mask[..., 0], kernel_size // 2)
+    elif sigma is None:
+        sigma = 10.0
+
     prev_device = mask.device
     device = comfy.model_management.get_torch_device() if config.get_config()['gpu_gaussian_blur'] else torch.device('cpu')
     mask = mask.to(device)
 
     mask = mask[:, None, ..., 0]
-    blurred_mask = torchvision.transforms.GaussianBlur(kernel_size=kernel_size, sigma=sigma)(mask)
+    if wide:
+        kernel = _gaussian_kernel(2 * reach + 1, reach / 2 - 5).to(device, mask.dtype)
+        blurred_mask = F.pad(mask, [reach] * 4, mode='reflect')
+        blurred_mask = F.conv2d(F.conv2d(blurred_mask, kernel.view(1, 1, 1, -1)), kernel.view(1, 1, -1, 1))
+    else:
+        blurred_mask = torchvision.transforms.GaussianBlur(kernel_size=kernel_size, sigma=sigma)(mask)
     blurred_mask = blurred_mask[:, 0, ..., None]
 
     blurred_mask = blurred_mask.to(prev_device)
@@ -519,6 +544,65 @@ def make_crop_region(w, h, bbox, crop_factor, crop_min_size=None):
     new_y1, new_y2 = normalize_region(h, new_y1, crop_h)
 
     return [new_x1, new_y1, new_x2, new_y2]
+
+
+def equal_margin_crop_region(w, h, bbox, crop_region):
+    x1, y1, x2, y2 = crop_region
+    bbox_w = bbox[2] - bbox[0]
+    bbox_h = bbox[3] - bbox[1]
+
+    # The image can only shorten a side of the region, so the side with the largest ratio to its bbox side still has the crop factor.
+    margin = min(bbox_w, bbox_h) * (max((x2 - x1) / bbox_w, (y2 - y1) / bbox_h) - 1)
+
+    # A side that is less than a pixel too long is kept: cutting it would only move it by the int() of normalize_region.
+    if x2 - x1 >= bbox_w + margin + 1:
+        x1, x2 = normalize_region(w, int(bbox[0] - margin / 2), bbox_w + margin)
+    if y2 - y1 >= bbox_h + margin + 1:
+        y1, y2 = normalize_region(h, int(bbox[1] - margin / 2), bbox_h + margin)
+
+    return [x1, y1, x2, y2]
+
+
+def region_to_multiple(limit, startp, endp, multiple):
+    if limit < multiple:
+        return startp, endp
+
+    size = endp - startp
+    new_size = min(-(-size // multiple), limit // multiple) * multiple
+    return normalize_region(limit, startp - (new_size - size) // 2, new_size)
+
+
+def crop_region_to_multiple(w, h, crop_region, multiple):
+    x1, x2 = region_to_multiple(w, crop_region[0], crop_region[2], multiple)
+    y1, y2 = region_to_multiple(h, crop_region[1], crop_region[3], multiple)
+    return [x1, y1, x2, y2]
+
+
+def region_to_size(limit, startp, endp, size):
+    return normalize_region(limit, startp - (size - (endp - startp)) // 2, size)
+
+
+def grow_side_to_ratio(limit, side, other_limit, other, other_bbox, ratio):
+    wanted = round((other[1] - other[0]) * ratio)
+    side = region_to_size(limit, *side, wanted)
+    stopped_by_image = side[1] - side[0] < wanted
+    if stopped_by_image:
+        at_least_bbox = max(round((side[1] - side[0]) / ratio), other_bbox[1] - other_bbox[0])
+        other = region_to_size(other_limit, *other_bbox, at_least_bbox)
+    return side, other
+
+
+def crop_region_to_ratio(w, h, bbox, crop_region, ratio):
+    x1, y1, x2, y2 = crop_region
+    bbox_x = math.floor(bbox[0]), math.ceil(bbox[2])
+    bbox_y = math.floor(bbox[1]), math.ceil(bbox[3])
+
+    if x2 - x1 < (y2 - y1) * ratio:
+        (x1, x2), (y1, y2) = grow_side_to_ratio(w, (x1, x2), h, (y1, y2), bbox_y, ratio)
+    elif y2 - y1 < (x2 - x1) / ratio:
+        (y1, y2), (x1, x2) = grow_side_to_ratio(h, (y1, y2), w, (x1, x2), bbox_x, 1 / ratio)
+
+    return [x1, y1, x2, y2]
 
 
 def crop_ndarray4(npimg, crop_region):

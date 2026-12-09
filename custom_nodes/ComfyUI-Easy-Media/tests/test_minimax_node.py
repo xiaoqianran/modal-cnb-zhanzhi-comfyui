@@ -809,6 +809,129 @@ def _graph_node(output, class_type):
     )
 
 
+@pytest.mark.parametrize(("length", "steps", "overlap", "sequential"), [(124, 6, 22, 4), (141, 10, 39, 7)])
+def test_h3_project_context_windows_use_the_effective_sigma_schedule(monkeypatch, length, steps, overlap, sequential):
+    module = _load_minimax_node(monkeypatch)
+    model = _MiniMaxH3Model()
+    result = module._project_module.EasyH3ProjectContextWindows.execute(
+        model, torch.linspace(1, 0, steps + 1), length,
+    )
+    assert _graph_node(result, "MiniMaxH3ContextWindows")["inputs"] == {
+        "model": model, "context_length": length, "context_overlap": overlap,
+        "fuse_method": "pyramid", "freenoise": False, "split_conds_to_windows": True,
+        "sequential_steps": sequential, "carry_frames": 5,
+    }
+
+
+def _with_context_windows(inputs, durations, modes):
+    segments = inputs["tracks_info"][0]["tracks"][0]["segments"]
+    root = segments[0]
+    start = 0
+    updated = []
+    for index, (duration, mode) in enumerate(zip(durations, modes)):
+        updated.append({
+            **root, "id": f"task-{index}", "start_frame": start, "end_frame": start + duration,
+            "content": {**root["content"], "continuity_mode": mode, "user_prompt": f"Prompt {index + 1}"},
+        })
+        start += duration
+    segments[:] = updated
+    return inputs
+
+
+def test_h3_project_context_window_groups_use_one_batch_and_both_passes(monkeypatch):
+    module = _load_minimax_node(monkeypatch)
+    monkeypatch.setitem(sys.modules["nodes"].NODE_CLASS_MAPPINGS, "MiniMaxH3ContextWindows", object())
+    inputs = _with_context_windows(
+        _h3_project_inputs(
+            model_loader=[["loader", 0]], sampling_mode=_h3_sampling_mode("dual"), segment_count=[1], upscale_by=[1.0],
+        ),
+        [124, 124, 124, 124], ["shot", "context_window", "context_window", "shot"],
+    )
+    result = module.EasyMultiTrackProject.execute(**inputs)
+    nodes = list(result.expand.values())
+    patches = [node["inputs"] for node in nodes if node["class_type"] == "easy h3ProjectContextWindows"]
+    assert len(patches) == 2
+    assert {patch["context_length"] for patch in patches} == {124}
+    assert {patch["sigmas"][1] for patch in patches} == {10, 12}
+    assert [node["inputs"]["task_index"] for node in nodes if node["class_type"] == "easy multiTrackTaskOutput"] == [0, 1, 2]
+    assert len([node for node in nodes if node["class_type"] == "ConditioningCombine"]) == 4
+    assert len([node for node in nodes if node["class_type"] in {"SamplerCustomAdvanced", "easy h3SamplingPreviewSampler"}]) == 2
+    assert _graph_node(result, "EmptyMiniMaxH3LatentAV")["inputs"]["length"] >= 372
+    artifact = _graph_node(result, "easy h3ProjectArtifact")["inputs"]
+    assert artifact["segment_index"] == 0
+    assert artifact["continuity_mode"] == "context_window"
+    assert len([node for node in nodes if node["class_type"] == "easy h3ProjectArtifact"]) == 1
+
+
+def test_h3_project_context_window_rejects_mismatched_predecessor_lengths(monkeypatch):
+    module = _load_minimax_node(monkeypatch)
+    inputs = _with_context_windows(_h3_project_inputs(), [124, 141, 124], ["shot", "context_window", "context_window"])
+    with pytest.raises(ValueError, match="segment 1.*same duration and frame count"):
+        module.EasyMultiTrackProject.execute(**inputs)
+
+
+def test_h3_project_context_window_split_requires_restarting_the_saved_root(monkeypatch, tmp_path):
+    module = _load_minimax_node(monkeypatch)
+    inputs = _with_context_windows(
+        _h3_project_inputs(project_name=["windows"], segment_start_number=[2], segment_count=[1]),
+        [124, 124, 124], ["shot", "context_window", "shot"],
+    )
+    info = inputs["tracks_info"][0]
+    project = module._project_module
+    saved_layout = project.compact_h3_task_segments(info)
+    path = project.initialize_h3_project("windows", info, tmp_path) / "project.json"
+    manifest = json.loads(path.read_text())
+    manifest["segments"]["0"] = {"active_generation": 0, "generations": {"0": saved_layout[0]}}
+    path.write_text(json.dumps(manifest))
+    info["tracks"][0]["segments"][1]["content"]["continuity_mode"] = "shot"
+    with pytest.raises(ValueError, match="Generate from segment 1 again"):
+        module.EasyMultiTrackProject.execute(**inputs)
+    assert json.loads(path.read_text()) == manifest
+
+    inputs["segment_start_number"] = [1]
+    result = module.EasyMultiTrackProject.execute(**inputs)
+    assert _graph_node(result, "easy h3ProjectArtifact")["inputs"]["segment_index"] == 0
+
+
+@pytest.mark.parametrize(("generated_channels", "locked_channels"), [(1, 2), (2, 6), (6, 2)])
+def test_h3_window_audio_lock_overlays_only_the_locked_members(monkeypatch, generated_channels, locked_channels):
+    module = _load_minimax_node(monkeypatch)
+    generated = {"waveform": torch.full((1, generated_channels, 48), 0.5), "sample_rate": 24}
+    locked = {
+        "waveform": torch.ones(1, locked_channels, 48), "sample_rate": 24,
+        "_h3_lock_ranges": [(24, 48)], "_h3_lock_fps": 24,
+    }
+    output = module.EasyH3LockedAudioSelect.execute(generated, locked).values[0]["waveform"]
+    channels = max(generated_channels, locked_channels)
+    assert output.shape == (1, channels, 48)
+    left_channels = channels if generated_channels == 1 else generated_channels
+    torch.testing.assert_close(output[:, :left_channels, :24], torch.full((1, left_channels, 24), 0.5))
+    torch.testing.assert_close(output[:, left_channels:, :24], torch.zeros(1, channels - left_channels, 24))
+    torch.testing.assert_close(output[:, :locked_channels, 24:], torch.ones(1, locked_channels, 24))
+    torch.testing.assert_close(output[:, locked_channels:, 24:], torch.zeros(1, channels - locked_channels, 24))
+
+
+def test_h3_window_audio_uses_the_selected_lock_source_at_each_timeline_offset(monkeypatch):
+    module = _load_minimax_node(monkeypatch)
+    multitrack = sys.modules["easy_media.utils.multitrack"]
+    monkeypatch.setattr(multitrack, "audio_volume_db", lambda _: 0.0)
+    monkeypatch.setattr(multitrack, "audio_db_to_gain", lambda _: 1.0)
+    waveform = torch.arange(120, dtype=torch.float32).reshape(1, 1, -1)
+    task_info = {"_h3_window_audio_sources": {
+        "audio": {"waveform": waveform.expand(-1, 2, -1), "sample_rate": 24},
+        "video": {"waveform": -waveform.expand(-1, 6, -1), "sample_rate": 24},
+    }}
+    locked = module._project_module.crop_h3_window_locked_audio(
+        task_info, 24, 72, 24, [(0, 24, "audio"), (48, 72, "video")],
+    )
+    assert locked["_h3_lock_ranges"] == [(0, 24), (48, 72)]
+    samples = locked["waveform"]
+    torch.testing.assert_close(samples[:, :2, :24], waveform[..., 24:48].expand(-1, 2, -1))
+    torch.testing.assert_close(samples[:, 2:, :24], torch.zeros(1, 4, 24))
+    torch.testing.assert_close(samples[..., 24:48], torch.zeros(1, 6, 24))
+    torch.testing.assert_close(samples[..., 48:], -waveform[..., 72:96].expand(-1, 6, -1))
+
+
 def test_module_loads_without_native_minimax_nodes(monkeypatch):
     module = _load_minimax_node(monkeypatch)
 
@@ -1092,6 +1215,17 @@ def test_h3_conditioning_cache_round_trips_and_skips_lazy_inputs(
         clip=clip,
         vae=vae,
         audio_vae=audio_vae,
+    ) == ["conditioning", "latent"]
+    assert module.EasyH3ConditioningCache.check_lazy_status(
+        project_name="demo",
+        segment_index=0,
+        tracks_info=hit_status,
+        task_output_ready="prompt",
+        model=model,
+        clip=clip,
+        vae=vae,
+        audio_vae=audio_vae,
+        generation_frames=141,
     ) == ["conditioning", "latent"]
     assert len(load_calls) == 1
 
@@ -2494,6 +2628,8 @@ def test_h3_project_artifact_schema(monkeypatch):
         "seed",
         "previous",
         "audio",
+        "geiru_drop",
+        "geiru_context_frames",
     ]
     assert artifact_inputs["context_latent_low"].kwargs["optional"] is True
     assert artifact_inputs["seed"].kwargs["optional"] is True
@@ -2580,6 +2716,7 @@ def test_easy_h3_hard_and_hires_context_schemas_and_wrappers(monkeypatch):
     hard_inputs = {port.name: port for port in hard_schema.inputs}
     assert hard_schema.node_id == "easy MiniMaxH3MotionContextHard"
     assert hard_inputs["context_length"].kwargs["default"] == "22"
+    assert hard_inputs["masked_hold"].kwargs["default"] is False
     assert "audio_context_length" not in hard_inputs
     assert [output.name for output in hard_schema.outputs] == [
         "conditioning",
@@ -2610,6 +2747,15 @@ def test_easy_h3_hard_and_hires_context_schemas_and_wrappers(monkeypatch):
             "anchor_length": "5",
         }
     ]
+    monkeypatch.setattr(
+        module,
+        "apply_masked_motion_context",
+        lambda **_kwargs: ("masked-conditioning", 22, "masked-latent"),
+    )
+    masked_output = module.EasyMiniMaxH3MotionContextHard.execute(
+        "conditioning", "vae", {"samples": "target"}, {"samples": "context"}, masked_hold=True
+    )
+    assert masked_output.values == ("masked-conditioning", 22, "masked-latent")
 
     hires_schema = module.EasyMiniMaxH3HiResContinuity.define_schema()
     assert hires_schema.node_id == "easy MiniMaxH3HiResContinuity"
@@ -2657,6 +2803,8 @@ def test_easy_h3_hard_and_hires_context_have_chinese_localization():
         "video_transition_steps",
         "audio_transition_steps",
         "video_anchor_only",
+        "masked_hold",
+        "geiru_drop",
     }
     assert "easy MiniMaxH3HiResContinuity" in node_defs
     assert "easy MiniMaxH3MotionContextAnchor" not in node_defs
@@ -4035,7 +4183,8 @@ def test_multitrack_h3_first_pass_preview_only_builds_first_selected_task(monkey
         if node["class_type"] == "SamplerCustomAdvanced"
     )
     assert artifact["inputs"]["context_latent"] == [first_pass_sample_id, 1]
-    assert artifact["inputs"]["context_latent_low"] == [first_pass_sample_id, 1]
+    low_context = artifact["inputs"]["context_latent_low"]
+    assert result.expand[low_context[0]]["class_type"] == "easy h3MotionContextLatentTrim"
 
 
 def test_multitrack_h3_dual_resumes_saved_first_pass_checkpoint(
@@ -4096,6 +4245,7 @@ def test_multitrack_h3_dual_resumes_saved_first_pass_checkpoint(
     assert checkpoint_load["inputs"] == {
         "project_name": "demo",
         "segment_index": 0,
+        "resolution": "checkpoint",
     }
     artifact = next(
         node for node in nodes if node["class_type"] == "easy h3ProjectArtifact"
@@ -4105,6 +4255,198 @@ def test_multitrack_h3_dual_resumes_saved_first_pass_checkpoint(
         (project_dir / "project.json").read_text(encoding="utf-8")
     )
     assert "0" in retained_manifest["segments"]
+
+
+@pytest.mark.parametrize(
+    ("sampling_mode", "fps", "expected"),
+    [
+        ("single", 24, True),
+        ("dual", 24, True),
+        ("single", 30, False),
+        ("selflift", 24, False),
+    ],
+)
+def test_multitrack_h3_applies_masked_hold_to_supported_first_passes(
+    monkeypatch, sampling_mode, fps, expected
+):
+    module = _load_minimax_node(monkeypatch)
+    inputs = _h3_project_inputs(
+        sampling_mode=_h3_sampling_mode(sampling_mode),
+        upscale_by=[1],
+    )
+    info = inputs["tracks_info"][0]
+    info["frame_rate"] = fps
+    info["tracks"][0]["segments"].append({
+        "start_frame": 120,
+        "end_frame": 240,
+        "content": {"task_mode": "default", "continuity_mode": "context", "user_prompt": "continue"},
+    })
+
+    expanded = module.EasyMultiTrackProject.execute(**inputs).expand
+    motion_id, motion = next(
+        (node_id, node) for node_id, node in expanded.items()
+        if node["class_type"] == "easy MiniMaxH3MotionContextHard"
+    )
+    assert motion["inputs"].get("masked_hold", False) is expected
+    assert motion["inputs"].get("geiru_drop", False) is expected
+    if expected:
+        assert any(
+            node["class_type"] == "BasicGuider" and node["inputs"]["conditioning"] == [motion_id, 0]
+            for node in expanded.values()
+        )
+        assert any(
+            node["class_type"] == "easy h3SegmentSamplingStart"
+            and node["inputs"]["latent_image"] == [motion_id, 2]
+            for node in expanded.values()
+        )
+    if sampling_mode == "dual":
+        hires = next(node for node in expanded.values() if node["class_type"] == "easy MiniMaxH3HiResContinuity")
+        assert hires["inputs"]["video_anchor_only"] is True
+
+
+@pytest.mark.parametrize("fps", [24, 30])
+def test_multitrack_h3_context_checkpoints_the_full_sample(monkeypatch, fps):
+    module = _load_minimax_node(monkeypatch)
+    project_module = sys.modules[module.EasyMultiTrackProject.__module__]
+    monkeypatch.setattr(project_module, "has_h3_context_latent", lambda *_args, **_kwargs: True)
+    inputs = _h3_project_inputs(
+        sampling_mode=_h3_sampling_mode("dual"), segment_start_number=[2],
+        **{"1st_pass_only": [True]},
+    )
+    inputs["tracks_info"][0]["frame_rate"] = fps
+    inputs["tracks_info"][0]["tracks"][0]["segments"].append({
+        "start_frame": 120,
+        "end_frame": 240,
+        "content": {"task_mode": "default", "continuity_mode": "context"},
+    })
+
+    output = module.EasyMultiTrackProject.execute(**inputs)
+
+    sample_id = next(
+        node_id for node_id, node in output.expand.items()
+        if node["class_type"] == "SamplerCustomAdvanced"
+    )
+    artifact = _graph_node(output, "easy h3ProjectArtifact")
+    assert artifact["inputs"]["sampling_pass"] == "first"
+    assert artifact["inputs"]["context_latent"] == [sample_id, 1]
+    low_context = artifact["inputs"]["context_latent_low"]
+    assert output.expand[low_context[0]]["class_type"] == "easy h3MotionContextLatentTrim"
+    assert artifact["inputs"].get("geiru_drop", False) is (fps == 24)
+
+
+@pytest.mark.parametrize("fps", [24, 30])
+def test_multitrack_h3_resumes_context_checkpoint_at_second_pass(monkeypatch, fps):
+    geiru_drop = fps == 24
+    module = _load_minimax_node(monkeypatch)
+    project_module = sys.modules[module.EasyMultiTrackProject.__module__]
+    monkeypatch.setattr(project_module, "has_h3_context_latent", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(
+        project_module, "has_h3_first_pass_checkpoint",
+        lambda *_args, **kwargs: (
+            kwargs["geiru_drop"] is geiru_drop
+            and kwargs["geiru_context_frames"] == (22 if geiru_drop else 0)
+            and kwargs["require_full_span"]
+        ),
+    )
+    inputs = _h3_project_inputs(
+        sampling_mode=_h3_sampling_mode("dual"), upscale_by=[1],
+        project_save=["new"], segment_start_number=[2],
+    )
+    inputs["tracks_info"][0]["frame_rate"] = fps
+    inputs["tracks_info"][0]["tracks"][0]["segments"].append({
+        "start_frame": 120,
+        "end_frame": 240,
+        "content": {"task_mode": "default", "continuity_mode": "context", "user_prompt": "continue"},
+    })
+
+    output = module.EasyMultiTrackProject.execute(**inputs)
+    motion = _graph_node(output, "easy MiniMaxH3MotionContextHard")
+    assert "masked_hold" not in motion["inputs"]
+    assert motion["inputs"]["context_length"] == "22"
+    checkpoint = next(node for name, node in output.expand.items() if "resume_first_pass_1" in name)
+    assert checkpoint["inputs"]["resolution"] == "checkpoint"
+    assert [
+        node["inputs"]["sampling_pass"] for node in output.expand.values()
+        if node["class_type"] == "easy h3SegmentSamplingStart"
+    ] == ["second"]
+
+
+@pytest.mark.parametrize("mode", ["single", "dual"])
+def test_multitrack_h3_geiru_keeps_the_same_sample_length_and_trims(monkeypatch, mode):
+    module = _load_minimax_node(monkeypatch)
+    inputs = _h3_project_inputs(sampling_mode=_h3_sampling_mode(mode), upscale_by=[1])
+    inputs["tracks_info"][0]["tracks"][0]["segments"].append({
+        "start_frame": 120,
+        "end_frame": 240,
+        "content": {"task_mode": "default", "continuity_mode": "context"},
+    })
+    output = module.EasyMultiTrackProject.execute(**inputs)
+
+    def graph_node(suffix):
+        return next((key, node) for key, node in output.expand.items() if key.endswith(suffix))
+
+    assert all(not node_id.endswith("context_length_0") for node_id in output.expand)
+    _, shot_tail = graph_node("trim_hires_context_latent_0")
+    assert "geiru_source" not in shot_tail["inputs"]
+    length_id, length_node = graph_node("context_length_1")
+    assert length_node["inputs"]["expression"] == "a + 34"
+    _, cache = graph_node("conditioning_cache_1")
+    assert cache["inputs"]["generation_frames"] == [length_id, 1]
+    _, delivery = graph_node("motion_context_trim_1")
+    assert delivery["inputs"]["output_frames"] == length_node["inputs"]["values.a"]
+    latent_trim_id, latent_trim = graph_node("trim_hires_context_latent_1")
+    assert "geiru_source" in latent_trim["inputs"]
+    _, artifact = graph_node("artifact_1")
+    assert artifact["inputs"]["geiru_drop"] is True
+    assert artifact["inputs"]["geiru_context_frames"] == 22
+    assert artifact["inputs"]["context_latent"] == [latent_trim_id, 0]
+
+    motion = _graph_node(output, "easy MiniMaxH3MotionContextHard")
+    assert motion["inputs"]["masked_hold"] is True
+    assert motion["inputs"]["geiru_drop"] is True
+    assert motion["inputs"]["context_length"] == "22"
+    if mode == "dual":
+        _, low_tail = graph_node("trim_low_context_latent_1")
+        assert low_tail["inputs"]["geiru_source"] == latent_trim["inputs"]["geiru_source"]
+        hires = _graph_node(output, "easy MiniMaxH3HiResContinuity")
+        assert hires["inputs"]["context_length"] == "22"
+    _, join = graph_node("geiru_join_frame_1")
+    _, delivery = graph_node("motion_context_trim_1")
+    assert join["inputs"]["values.b"] == delivery["inputs"]["trim_frames"]
+
+    inputs["tracks_info"][0]["frame_rate"] = 30
+    regular_output = module.EasyMultiTrackProject.execute(**inputs)
+    regular_length = next(
+        node for node_id, node in regular_output.expand.items()
+        if node_id.endswith("context_length_1")
+    )
+    assert regular_length["inputs"]["expression"] == "a + 34"
+    regular_motion = _graph_node(regular_output, "easy MiniMaxH3MotionContextHard")
+    assert regular_motion["inputs"]["context_length"] == "22"
+    assert "geiru_drop" not in regular_motion["inputs"]
+
+
+@pytest.mark.parametrize("task_mode, image_count", [("l2v", 1), ("default", 2)])
+def test_multitrack_h3_geiru_keeps_explicit_last_frame_targets(monkeypatch, task_mode, image_count):
+    module = _load_minimax_node(monkeypatch)
+    inputs = _h3_project_inputs()
+    inputs["tracks_info"][0]["tracks"][0]["segments"].append({
+        "start_frame": 120,
+        "end_frame": 240,
+        "content": {
+            "task_mode": task_mode,
+            "continuity_mode": "context",
+            "images": [{"media_index": index} for index in range(image_count)],
+        },
+    })
+
+    output = module.EasyMultiTrackProject.execute(**inputs)
+
+    motion = _graph_node(output, "easy MiniMaxH3MotionContextHard")
+    assert motion["inputs"]["geiru_drop"] is True
+    assert motion["inputs"]["context_length"] == "22"
+    length = next(node for name, node in output.expand.items() if name.endswith("context_length_1"))
+    assert length["inputs"]["expression"] == "a + 34"
 
 
 def test_multitrack_h3_context_chain_uses_previous_segment_latent(monkeypatch):
@@ -4160,6 +4502,7 @@ def test_multitrack_h3_context_chain_uses_previous_segment_latent(monkeypatch):
     assert first_context_source["class_type"] == "LTXVConcatAVLatent"
     assert motion["inputs"]["context_latent"] == [first_context_trim_id, 0]
     assert "audio_context_length" not in motion["inputs"]
+    assert "masked_hold" not in motion["inputs"]
     assert motion["inputs"]["context_length"] == "22"
     audio_locks = [
         (node_id, node)
@@ -5338,8 +5681,9 @@ def test_h3_project_artifact_notifies_only_after_new_video_is_in_manifest(
     ]
 
 
+@pytest.mark.parametrize("geiru_drop", [False, True])
 def test_h3_project_artifact_preserves_complete_first_pass_checkpoint(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, geiru_drop
 ):
     module = _load_minimax_node(monkeypatch)
     monkeypatch.setattr(
@@ -5353,25 +5697,36 @@ def test_h3_project_artifact_preserves_complete_first_pass_checkpoint(
     staged = project_dir / ".first-pass.mp4"
     staged.write_bytes(b"first-pass")
 
+    context_low = module.trim_motion_context_latent(_h3_context_latent(1, video_steps=12))
+    if geiru_drop:
+        context_low["geiru_audio"] = torch.ones((1, 32, 2, 65))
     module.EasyH3ProjectArtifact.execute(
         project_name="demo",
         project_save="new",
         segment_index=0,
         context_latent=_h3_context_latent(1, video_steps=12),
-        context_latent_low=_h3_context_latent(1, video_steps=12),
+        context_latent_low=context_low,
         video_path=f"output/{staged.relative_to(tmp_path)}",
         tracks_info=info,
         sampling_pass="first",
+        geiru_drop=geiru_drop,
     )
 
     high = module.EasyH3ProjectContextLatentLoad.execute("demo", 0).values[0]
     low = module.EasyH3ProjectContextLatentLoad.execute(
         "demo", 0, resolution="low"
     ).values[0]
+    checkpoint = module.EasyH3ProjectContextLatentLoad.execute(
+        "demo", 0, resolution="checkpoint"
+    ).values[0]
     for latent in (high, low):
         video, audio = latent["samples"].unbind()
-        assert video.shape[2] == 12
-        assert audio.shape[-1] == 65
+        assert video.shape[2] == 7
+        assert audio.shape[-1] == 37
+        if geiru_drop:
+            torch.testing.assert_close(latent["geiru_audio"], context_low["geiru_audio"])
+    assert checkpoint["samples"].unbind()[0].shape[2] == 12
+    assert "geiru_audio" not in checkpoint
 
 
 def test_h3_project_context_round_trip_matches_runtime_context(monkeypatch, tmp_path):
@@ -5393,6 +5748,9 @@ def test_h3_project_context_round_trip_matches_runtime_context(monkeypatch, tmp_
     )
     high["anchor_samples"] = _h3_video_anchor_latent(3)["samples"]
     low["anchor_samples"] = _h3_video_anchor_latent(7)["samples"]
+    geiru_audio = torch.ones((1, 32, 2, 57))
+    high["geiru_audio"] = low["geiru_audio"] = geiru_audio
+    high["geiru_audio_tail_steps"] = low["geiru_audio_tail_steps"] = torch.tensor(20)
 
     module.EasyH3ProjectArtifact.execute(
         project_name="demo",
@@ -5403,6 +5761,7 @@ def test_h3_project_context_round_trip_matches_runtime_context(monkeypatch, tmp_
         video_path=f"output/{staged.relative_to(tmp_path)}",
         tracks_info=_h3_project_inputs()["tracks_info"][0],
         sampling_pass="single",
+        geiru_drop=True,
     )
 
     for resolution, runtime in (("high", high), ("low", low)):
@@ -5414,6 +5773,8 @@ def test_h3_project_context_round_trip_matches_runtime_context(monkeypatch, tmp_
         ):
             assert torch.equal(actual, expected)
         assert torch.equal(loaded["anchor_samples"], runtime["anchor_samples"])
+        torch.testing.assert_close(loaded["geiru_audio"], geiru_audio)
+        assert loaded["geiru_audio_tail_steps"].item() == 20
 
 
 def test_h3_project_artifact_override_reuses_latest_generation(monkeypatch, tmp_path):
@@ -6369,6 +6730,11 @@ def test_locked_media_preserves_source_span_in_both_passes(
     })
     result = module.EasyMultiTrackProject.execute(**inputs)
     graph = result.expand
+    if continuity == "context":
+        motion = _graph_node(result, "easy MiniMaxH3MotionContextHard")
+        assert "masked_hold" not in motion["inputs"]
+        assert "geiru_drop" not in motion["inputs"]
+    assert all("geiru_source" not in node["inputs"] for node in graph.values())
     expected_generated = {120: 124, 125: 141, 124: 124}[duration]
     conditioning = [n for node_id, n in graph.items()
                     if n["class_type"] == "easy minimaxH3ToVideo"
@@ -6610,7 +6976,9 @@ def test_audio_lock_first_pass_checkpoint_keeps_full_sampling_latent(monkeypatch
     assert checkpoint[1] == 1
     # The clean low context is still used for continuing the next segment.
     low = artifact["context_latent_low"]
-    assert result.expand[low[0]]["class_type"] == "LTXVConcatAVLatent"
+    low_trim = result.expand[low[0]]
+    assert low_trim["class_type"] == "easy h3MotionContextLatentTrim"
+    assert result.expand[low_trim["inputs"]["latent"][0]]["class_type"] == "LTXVConcatAVLatent"
 
 
 def test_minimax_prompt_override_node_serializes_ordered_prompts(monkeypatch):

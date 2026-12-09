@@ -56,7 +56,7 @@ class SEGSDetailer:
                 "optional": {
                      "refiner_basic_pipe_opt": ("BASIC_PIPE",),
                      "inpaint_model": ("BOOLEAN", {"default": False, "label_on": "enabled", "label_off": "disabled"}),
-                     "noise_mask_feather": ("INT", {"default": 20, "min": 0, "max": 100, "step": 1}),
+                     "noise_mask_feather": ("INT", {"default": 20, "min": 0, "max": 1024, "step": 1}),
                      "scheduler_func_opt": ("SCHEDULER_FUNC",),
                      }
                 }
@@ -108,9 +108,11 @@ class SEGSDetailer:
                 else:
                     cropped_mask = None
 
+                cropped_controls = {}
                 cropped_positive = [
                     [condition, {
-                        k: core.crop_condition_mask(v, image, seg.crop_region) if k == "mask" else v
+                        k: core.crop_condition_mask(v, image, seg.crop_region) if k == "mask" else
+                           core.crop_condition_control(v, image, seg.crop_region, cropped_controls) if k == "control" else v
                         for k, v in details.items()
                     }]
                     for condition, details in positive
@@ -118,7 +120,8 @@ class SEGSDetailer:
 
                 cropped_negative = [
                     [condition, {
-                        k: core.crop_condition_mask(v, image, seg.crop_region) if k == "mask" else v
+                        k: core.crop_condition_mask(v, image, seg.crop_region) if k == "mask" else
+                           core.crop_condition_control(v, image, seg.crop_region, cropped_controls) if k == "control" else v
                         for k, v in details.items()
                     }]
                     for condition, details in negative
@@ -179,7 +182,7 @@ class SEGSPaste(ImpactNode):
             inputs=[
                 io.Image.Input("image"),
                 io.Custom("SEGS").Input("segs"),
-                io.Int.Input("feather", default=5, min=0, max=100, step=1),
+                io.Int.Input("feather", default=5, min=0, max=1024, step=1),
                 io.Int.Input("alpha", default=255, min=0, max=255, step=1),
                 io.Image.Input("ref_image_opt", optional=True),
             ],
@@ -1236,10 +1239,8 @@ class DilateMask(ImpactNode):
 
     @classmethod
     def execute(cls, mask, dilation):
-        mask = utils.dilate_mask(mask.numpy(), dilation)
-        mask = torch.from_numpy(mask)
-        mask = utils.make_3d_mask(mask)
-        return io.NodeOutput(mask)
+        masks = [torch.from_numpy(utils.dilate_mask(m.numpy(), dilation)) for m in utils.make_3d_mask(mask)]
+        return io.NodeOutput(torch.stack(masks))
 
 
 class GaussianBlurMask(ImpactNode):
@@ -1626,7 +1627,8 @@ class ControlNetApplyAdvancedSEGS:
                 "optional": {
                     "segs_preprocessor": ("SEGS_PREPROCESSOR",),
                     "control_image": ("IMAGE",),
-                    "vae": ("VAE",)
+                    "vae": ("VAE",),
+                    "attn_mask": ("MASK", {"tooltip": "A mask of the whole picture. The ControlNet acts only where it is set. Without it the ControlNet acts on the whole crop of each SEG."}),
                     }
                 }
 
@@ -1636,13 +1638,13 @@ class ControlNetApplyAdvancedSEGS:
     CATEGORY = "ImpactPack/Util"
 
     @staticmethod
-    def doit(segs, control_net, strength, start_percent, end_percent, segs_preprocessor=None, control_image=None, vae=None):
+    def doit(segs, control_net, strength, start_percent, end_percent, segs_preprocessor=None, control_image=None, vae=None, attn_mask=None):
         new_segs = []
 
         for seg in segs[1]:
             control_net_wrapper = core.ControlNetAdvancedWrapper(control_net, strength, start_percent, end_percent, segs_preprocessor,
                                                                  seg.control_net_wrapper, original_size=segs[0], crop_region=seg.crop_region,
-                                                                 control_image=control_image, vae=vae)
+                                                                 control_image=control_image, vae=vae, attn_mask=attn_mask)
             new_seg = SEG(seg.cropped_image, seg.cropped_mask, seg.confidence, seg.crop_region, seg.bbox, seg.label, control_net_wrapper)
             new_segs.append(new_seg)
 
@@ -1837,13 +1839,52 @@ class RemoveImageFromSEGS(ImpactNode):
             return io.NodeOutput(segs)
 
 
+class SEGSApplyCropRegionHook(ImpactNode):
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="ImpactSEGSApplyCropRegionHook",
+            display_name="Apply Crop Region Hook (SEGS)",
+            category="ImpactPack/Util",
+            description="Gives each SEG the crop region that the detailer hook makes of it, as a detector with that hook does.\n"
+                        "Use it on SEGS from nodes that take no detailer hook, such as Make Tile SEGS or MASK to SEGS.\n"
+                        "Place it before Control Net Apply (SEGS), which crops its control image for the crop region the SEG has then.",
+            inputs=[
+                io.Custom("SEGS").Input("segs"),
+                io.Custom("DETAILER_HOOK").Input("detailer_hook", tooltip="A hook that changes crop regions, such as CropRegionMultipleDetailerHookProvider. Its other effects are not applied here."),
+            ],
+            outputs=[io.Custom("SEGS").Output()],
+        )
+
+    @classmethod
+    def execute(cls, segs, detailer_hook):
+        h, w = segs[0]
+        new_segs = []
+        for seg in segs[1]:
+            crop_region = detailer_hook.post_crop_region(w, h, seg.bbox, seg.crop_region)
+            if list(crop_region) != list(seg.crop_region):
+                x1, y1, x2, y2 = crop_region
+                ox1, oy1, ox2, oy2 = seg.crop_region
+                ix1, iy1 = max(x1, ox1), max(y1, oy1)
+                ix2, iy2 = max(ix1, min(x2, ox2)), max(iy1, min(y2, oy2))
+
+                old_mask = seg.cropped_mask
+                shape = (*old_mask.shape[:-2], y2 - y1, x2 - x1)
+                mask = old_mask.new_zeros(shape) if isinstance(old_mask, torch.Tensor) else np.zeros(shape, dtype=old_mask.dtype)
+                mask[..., iy1 - y1:iy2 - y1, ix1 - x1:ix2 - x1] = old_mask[..., iy1 - oy1:iy2 - oy1, ix1 - ox1:ix2 - ox1]
+                seg = seg._replace(cropped_image=None, cropped_mask=mask, crop_region=crop_region)
+            new_segs.append(seg)
+
+        return io.NodeOutput((segs[0], new_segs))
+
+
 class MakeTileSEGS(ImpactNode):
     @classmethod
     def define_schema(cls):
         return io.Schema(
             node_id="ImpactMakeTileSEGS",
             display_name="Make Tile SEGS",
-            category="ImpactPack/__for_testing",
+            category="ImpactPack/Util",
             inputs=[
                 io.Image.Input("images"),
                 io.Int.Input("bbox_size", default=512, min=64, max=4096, step=8),
@@ -2043,9 +2084,9 @@ class SEGSUpscaler:
                     "positive": ("CONDITIONING",),
                     "negative": ("CONDITIONING",),
                     "denoise": ("FLOAT", {"default": 0.5, "min": 0.0001, "max": 1.0, "step": 0.01}),
-                    "feather": ("INT", {"default": 5, "min": 0, "max": 100, "step": 1}),
+                    "feather": ("INT", {"default": 5, "min": 0, "max": 1024, "step": 1}),
                     "inpaint_model": ("BOOLEAN", {"default": False, "label_on": "enabled", "label_off": "disabled"}),
-                    "noise_mask_feather": ("INT", {"default": 20, "min": 0, "max": 100, "step": 1}),
+                    "noise_mask_feather": ("INT", {"default": 20, "min": 0, "max": 1024, "step": 1}),
                     },
                 "optional": {
                     "upscale_model_opt": ("UPSCALE_MODEL",),
@@ -2085,8 +2126,27 @@ class SEGSUpscaler:
 
             seg_seed = seed + i
 
+            cropped_controls = {}
+            cropped_positive = [
+                [condition, {
+                    k: core.crop_condition_mask(v, new_image, seg.crop_region) if k == "mask" else
+                       core.crop_condition_control(v, new_image, seg.crop_region, cropped_controls) if k == "control" else v
+                    for k, v in details.items()
+                }]
+                for condition, details in positive
+            ]
+
+            cropped_negative = [
+                [condition, {
+                    k: core.crop_condition_mask(v, new_image, seg.crop_region) if k == "mask" else
+                       core.crop_condition_control(v, new_image, seg.crop_region, cropped_controls) if k == "control" else v
+                    for k, v in details.items()
+                }]
+                for condition, details in negative
+            ]
+
             enhanced_image = segs_upscaler.img2img_segs(cropped_image, model, clip, vae, seg_seed, steps, cfg, sampler_name, scheduler,
-                                                        positive, negative, denoise,
+                                                        cropped_positive, cropped_negative, denoise,
                                                         noise_mask=cropped_mask, control_net_wrapper=seg.control_net_wrapper,
                                                         inpaint_model=inpaint_model, noise_mask_feather=noise_mask_feather, scheduler_func_opt=scheduler_func_opt)
             if enhanced_image is not None:
@@ -2123,9 +2183,9 @@ class SEGSUpscalerPipe:
                     "sampler_name": (comfy.samplers.KSampler.SAMPLERS,),
                     "scheduler": (core.get_schedulers(),),
                     "denoise": ("FLOAT", {"default": 0.5, "min": 0.0001, "max": 1.0, "step": 0.01}),
-                    "feather": ("INT", {"default": 5, "min": 0, "max": 100, "step": 1}),
+                    "feather": ("INT", {"default": 5, "min": 0, "max": 1024, "step": 1}),
                     "inpaint_model": ("BOOLEAN", {"default": False, "label_on": "enabled", "label_off": "disabled"}),
-                    "noise_mask_feather": ("INT", {"default": 20, "min": 0, "max": 100, "step": 1}),
+                    "noise_mask_feather": ("INT", {"default": 20, "min": 0, "max": 1024, "step": 1}),
                     },
                 "optional": {
                     "upscale_model_opt": ("UPSCALE_MODEL",),

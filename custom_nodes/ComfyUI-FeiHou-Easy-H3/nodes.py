@@ -53,6 +53,7 @@ from . import media_options
 from . import refmod_compat
 from . import remake as remake_mode
 from . import timed_prompt
+from . import prompt_fill
 from .production_pack import SHOT_TYPE, register_routes as register_production_pack_routes
 from .shot_prompts import register_routes as register_shot_md_routes
 
@@ -92,20 +93,22 @@ ASPECT_STANDARD = "4:3"
 ASPECT_WIDESCREEN_PORTRAIT = "9:16"
 ASPECT_WIDESCREEN = "16:9"
 ASPECT_ULTRAWIDE = "21:9"
-RESOLUTION_MEGAPIXELS = {
-    RESOLUTION_360: 0.2,
-    RESOLUTION_416: 0.3,
-    RESOLUTION_480: 0.4,
-    RESOLUTION_540: 0.5,
-    RESOLUTION_640: 0.7,
-    RESOLUTION_720: 0.9,
-    RESOLUTION_768: 1.0,
-    RESOLUTION_832: 1.2,
-    RESOLUTION_928: 1.5,
-    RESOLUTION_1024: 1.8,
-    RESOLUTION_1080: 2.0,
+# Short side of the canvas, as tela sizes it: the long side follows the aspect
+# ratio, rounded to the H3 multiple of 32 (720P 9:16 -> 736x1312).
+RESOLUTION_SHORT_SIDES = {
+    RESOLUTION_360: 352,
+    RESOLUTION_416: 416,
+    RESOLUTION_480: 480,
+    RESOLUTION_540: 544,
+    RESOLUTION_640: 640,
+    RESOLUTION_720: 736,
+    RESOLUTION_768: 768,
+    RESOLUTION_832: 832,
+    RESOLUTION_928: 928,
+    RESOLUTION_1024: 1024,
+    RESOLUTION_1080: 1088,
 }
-RESOLUTIONS = (*RESOLUTION_MEGAPIXELS, RESOLUTION_CUSTOM)
+RESOLUTIONS = (*RESOLUTION_SHORT_SIDES, RESOLUTION_CUSTOM)
 REFERENCE_SIZE_SEARCH_RADIUS = 16
 ASPECT_RATIOS = {
     ASPECT_SQUARE: (1, 1),
@@ -1856,6 +1859,7 @@ def _register_prompt_optimizer_route() -> bool:
 
     register_production_pack_routes(routes, _is_loopback_web_request)
     register_shot_md_routes(routes, _is_loopback_web_request, _remote_access_enabled)
+    prompt_fill.register_routes(routes)
 
     @routes.get("/feihou_easy_h3/media/probe")
     async def _probe_media(request):
@@ -2095,7 +2099,34 @@ def _vae_choices(needles: tuple[str, ...], fallback: str) -> list[str]:
 
 
 def _load_text_encoder(text_encoder: str):
-    return nodes.CLIPLoader().load_clip(text_encoder, "minimax", "default")[0]
+    clip = nodes.CLIPLoader().load_clip(text_encoder, "minimax", "default")[0]
+    return _validate_h3_text_encoder(clip, text_encoder)
+
+
+def _validate_h3_text_encoder(clip: Any, text_encoder: str):
+    """Reject encoders whose output contract belongs to another MiniMax model.
+
+    Music3 is also accepted by ComfyUI's ``minimax`` CLIP loader, but it is an
+    autoregressive audio encoder.  Its frame hidden state is concatenated to
+    32768 features and cannot be consumed by H3's 5120-feature Qwen bridge.
+    Detect it immediately after loading so Setup fails in milliseconds instead
+    of spending several minutes generating Music3 audio-like hidden states.
+    """
+    model = getattr(clip, "cond_stage_model", None)
+    candidates = [model, getattr(model, "model", None), getattr(model, "clip", None)]
+    identity = " ".join(
+        f"{type(value).__module__}.{type(value).__name__}"
+        for value in candidates
+        if value is not None
+    ).lower()
+    if "minimax_music" in identity or "music3" in identity:
+        raise ValueError(
+            "Easy H3 requires the MiniMax H3 Qwen3-VL-32B text encoder "
+            "(raw conditioning width 5120). The selected file is a MiniMax "
+            "Music3 audio encoder and produces width 32768. Select the H3 "
+            "Qwen3-VL-32B encoder; renamed files are supported."
+        )
+    return clip
 
 
 @dataclass
@@ -2587,6 +2618,8 @@ class MiniMaxH3Context:
     motion_placeholder: bool = False
     # H3 动作迁移预处理 (dict or None): remake, face_blur (None / 1-5 / "auto"), face_detector.
     motion_preprocess: Any = None
+    # Setup Lite 的反向提示词：一采 / Dual Sample 1st 的 negative_prompt 为空时用它（仅 cfg > 1 生效）。
+    negative_prompt: str = ""
 
 
 @dataclass(frozen=True)
@@ -3080,7 +3113,7 @@ def _window_reference_audio(audio: Mapping, start: float, end: float) -> Mapping
 
 
 
-DURATION_ALIGNMENT_OPTIONS = ("off", "video1", "video2", "video3", "audio1", "audio2", "audio3")
+DURATION_ALIGNMENT_OPTIONS = ("off", "auto", "video1", "video2", "video3", "audio1", "audio2", "audio3")
 
 
 def _duration_alignment(value: Any) -> str:
@@ -3092,6 +3125,8 @@ def _duration_alignment(value: Any) -> str:
     compact = "".join(str(value).strip().lower().split()).replace("_", "").replace("-", "")
     if compact in {"", "off", "none", "false", "0", "关闭", "关闭对齐"}:
         return "off"
+    if compact in {"auto", "自动"}:
+        return "auto"
     legacy = {
         "true": "audio1", "1": "audio1",
         "audio": "audio1", "参考音频对齐": "audio1", "referenceaudio": "audio1",
@@ -3104,6 +3139,13 @@ def _duration_alignment(value: Any) -> str:
         kind = "video" if match.group(1) in {"video", "视频"} else "audio"
         return f"{kind}{match.group(2)}"
     return "off"
+
+
+def _resolve_auto_alignment(alignment: str, items) -> str:
+    """自动: align to reference video 1 when one is connected, else keep the 秒数 setting."""
+    if alignment != "auto":
+        return alignment
+    return "video1" if any(getattr(item, "media_type", "") == "video" for item in items) else "off"
 
 
 def _alignment_source(alignment: str) -> tuple[str, int] | None:
@@ -3140,6 +3182,12 @@ def _trim_reference_video(value: Any, trim_range: Any) -> Mapping:
         raise ValueError("参考视频截取终点必须晚于起点 / Invalid video trim range")
     first = min(total - 1, max(0, round(start * fps)))
     last = min(total, max(first + 1, round(end * fps)))
+    try:
+        waveform = audio["waveform"] if isinstance(audio, Mapping) else None
+    except Exception:
+        waveform = None
+    if not isinstance(waveform, torch.Tensor) or waveform.numel() == 0:
+        audio = None  # video without an audio track
     if audio is not None:
         rate = _audio_sample_rate(audio)
         audio = dict(audio)
@@ -3423,11 +3471,11 @@ def _canvas_dimensions(resolution: str, aspect_ratio: str, custom_width: int, cu
     if str(resolution) == RESOLUTION_CUSTOM:
         return _align_canvas_dimension(custom_width), _align_canvas_dimension(custom_height)
 
-    megapixels = RESOLUTION_MEGAPIXELS.get(str(resolution), RESOLUTION_MEGAPIXELS[RESOLUTION_480])
+    side = RESOLUTION_SHORT_SIDES.get(str(resolution), RESOLUTION_SHORT_SIDES[RESOLUTION_480])
     ratio_w, ratio_h = ASPECT_RATIOS.get(str(aspect_ratio), ASPECT_RATIOS[ASPECT_WIDESCREEN])
-    total_pixels = megapixels * 1024 * 1024
-    scale = math.sqrt(total_pixels / (ratio_w * ratio_h))
-    return _align_canvas_dimension(ratio_w * scale), _align_canvas_dimension(ratio_h * scale)
+    if ratio_w >= ratio_h:
+        return _align_canvas_dimension(side * ratio_w / ratio_h), side
+    return side, _align_canvas_dimension(side * ratio_h / ratio_w)
 
 
 def _frame_length(seconds: float, fps: float, round_up: bool = False) -> int:
@@ -3715,6 +3763,12 @@ def _reference_conditioning(bundle, prompt, width, height, length, ref_image_siz
         while count % 17 != 5:
             count -= 1
         frames = _resize_video_frames(frames[:count], canvas_w, canvas_h)
+        if face_blur and item is videos[0]:
+            # H3 原生 with @face_blur (H3 动作迁移预处理): blur the source face of
+            # reference video 1, so <Video 1> carries motion and framing while the
+            # face and its expressions come from the pictures and the prompt.
+            frames = remake_mode.blur_faces(media_options.as_float_frames(frames), face_blur, face_detector,
+                                            people_key=face_people)
         if soundtrack is not None:
             # The soundtrack covers the same frames, not the whole file: a 20 s
             # video in a 6 s generation sends 6 s of audio.  A shot-block window
@@ -3936,7 +3990,7 @@ class FeiHouEasyH3:
                 "aspect_ratio": (list(ASPECT_RATIOS), {"default": ASPECT_WIDESCREEN}),
                 "width": ("INT", {"default": 1344, "min": 32, "max": nodes.MAX_RESOLUTION, "step": 32}),
                 "height": ("INT", {"default": 768, "min": 32, "max": nodes.MAX_RESOLUTION, "step": 32}),
-                "audio_duration_auto": (list(DURATION_ALIGNMENT_OPTIONS), {"default": "off", "tooltip": "自动时长对齐：按所选参考视频/音频的时间截取时长生成；对齐视频时输出该视频的音频，对齐音频时输出该音频。关闭时保持原逻辑。"}),
+                "audio_duration_auto": (list(DURATION_ALIGNMENT_OPTIONS), {"default": "off", "tooltip": "自动时长对齐：自动 = 有参考视频就对齐视频 1，没有就按秒数；按所选参考视频/音频的时间截取时长生成；对齐视频时输出该视频的音频，对齐音频时输出该音频。关闭时保持原逻辑。"}),
                 "seconds": ("FLOAT", {"default": 10.0, "min": MIN_SECONDS, "max": MAX_SECONDS, "step": 0.1}),
                 "advanced": ("BOOLEAN", {"default": False}),
                 "fps": ("FLOAT", {"default": 24.0, "min": 1.0, "max": 120.0, "step": 1.0}),
@@ -4053,6 +4107,31 @@ class FeiHouEasyH3:
         if role == KEYFRAME_LAST:
             return images[1], images[0]
         return images[0], images[1]
+
+    @staticmethod
+    def _lite_fill_prompt(prompt, items, fill: dict):
+        """Setup Lite: fill a one-line prompt into six sections with the node's look cards."""
+        if not fill.get("enabled"):
+            return prompt
+        images = sum(1 for item in items if item.media_type == "image")
+        videos = sum(1 for item in items if item.media_type == "video")
+        audios = sum(1 for item in items if item.media_type == "audio")
+        for item in items:
+            if item.media_type != "video":
+                continue
+            try:
+                audios += 1 if _video_parts(item.value)[1] is not None else 0
+            except ValueError:
+                continue
+        if fill.get("no_audio"):
+            audios = 0      # 动作迁移分段「参考视频原声：不送入模型」
+        full = prompt_fill.expand(str(prompt or ""), images, videos, audios, fill.get("looks"))
+        if full is None:
+            if not prompt_fill.is_six_section(str(prompt or "")):
+                logging.info("Easy H3 Setup Lite: 没有补齐（需要至少一张人物图和一段参考视频），提示词原样发送")
+            return prompt
+        logging.info("Easy H3 Setup Lite: 提示词已按固定规则补齐成六段式（%d 图 / %d 视频 / %d 音频）", images, videos, audios)
+        return full
 
     @staticmethod
     def _passthrough_context(h3_bundle, items, width, height, fps, streamed_attention):
@@ -4233,6 +4312,10 @@ class FeiHouEasyH3:
             # reference video still gives Motion Collect the timeline and source audio.
             items = [item for item in items if item.media_type != "video"]
             logging.info("Easy H3: 分镜写了 @video none，本块不送参考视频（只编码图片和音频）")
+        lite_fill = kwargs.get("_lite_fill")
+        if isinstance(lite_fill, dict) and mode == MODE_REFERENCE:
+            # Setup Lite 自动补齐: needs the real media counts, so it runs here.
+            prompt = cls._lite_fill_prompt(prompt, items, lite_fill)
         if mode == MODE_REFERENCE:
             _validate_reference_media_transport(prompt, items, refmods)
             if production_shot is not None:
@@ -4263,7 +4346,7 @@ class FeiHouEasyH3:
         if refmod_data:
             reference_map = refmod_compat.reference_map(refmod_data[0], refmod_data[2])
             logging.info("Easy H3 RefMod reference map:\n%s", reference_map)
-        alignment = _duration_alignment(audio_duration_auto)
+        alignment = _resolve_auto_alignment(_duration_alignment(audio_duration_auto), items)
         audio_duration_enabled = alignment != "off"
         requested_audio_seconds = 0.0
         if audio_duration_enabled:

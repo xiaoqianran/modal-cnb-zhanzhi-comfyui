@@ -24,7 +24,7 @@ import {
   storyboardSpeedValue,
   storyboardStillFacialDirection,
 } from "./scenes.mjs";
-import { storyboardRefmodLabels } from "./references.mjs";
+import { storyboardRefmodItems, storyboardRefmodLabels } from "./references.mjs";
 import {
   STORYBOARD_CAMERA_FLOW_PRESETS,
   storyboardCameraFlowEntry,
@@ -70,7 +70,7 @@ export function storyLayerGptPayload(state) {
     payload_type: "story_layer_planning",
     execution_mode: "execute_immediately",
     user_request: "Process this story-layer planning payload now. Do not ask what I want done and do not ask for more lyrics or project details. Generate the final story-layer JSON response immediately.",
-    task_instruction: "Use the supplied project context to create or revise a coherent music-video story. The explicit project_inputs fields are the source of truth. Execute this task immediately and return only valid JSON matching output_format. Keep the user's overall story idea when it is present, use the ordered lyric sections as the structural spine, and use the style, subject, location, performance, and camera preset details as creative constraints.",
+    task_instruction: "Use the supplied project context to create or revise a coherent music-video story. The explicit project_inputs fields are the source of truth. Execute this task immediately and return only valid JSON matching output_format. Keep the user's overall story idea when it is present, use the ordered lyric sections as the structural spine, and use the style, subject, location, performance, and camera preset details as creative constraints. Use supplied locations when available. Without locations, invent a small set of consistently named settings with visible details so Reference Builder can extract them later. Reference images and mappings are optional for story planning.",
     output_format: {
       overall_story_idea: "A concise premise or overall story idea. Preserve the supplied idea when it is usable; otherwise create one.",
       user_story_arc: "A section-by-section story arc using the supplied lyric section labels in order.",
@@ -100,11 +100,22 @@ const REFMOD_PIPELINE_INSTRUCTION = "This project renders from saved RefMods ins
 function storyboardRefmodPipelineForGpt(scene, catalogSubjects, labels) {
   const seen = new Set();
   const references = [];
+  const items = storyboardRefmodItems(scene, catalogSubjects);
   for (const card of [...(scene.subject_refs || []), scene.location_ref, ...catalogSubjects]) {
     const id = String(card?.id || "");
-    if (!id || seen.has(id) || !labels.has(id) || !isRefmodCard(card)) continue;
+    if (!id || seen.has(id) || !isRefmodCard(card)) continue;
     seen.add(id);
-    references.push({ label: labels.get(id), name: String(card.name || "").trim(), refmod_type: card.refmod.type || card.reference_type || "", refmod_kind: card.refmod.kind });
+    if (!card.refmod.pack) {
+      if (labels.has(id)) references.push({ label: labels.get(id), name: String(card.name || "").trim(), refmod_type: card.refmod.type || card.reference_type || "", refmod_kind: card.refmod.kind });
+      continue;
+    }
+    // A RefPack card: one entry per part the scene sends, with every label of that part.
+    for (const item of items.filter((entry) => entry.card_id === id || entry.card_id.startsWith(`${id}#`))) {
+      references.push({
+        label: item.label, name: item.name, refmod_type: item.category, refmod_kind: item.kind,
+        ...(item.labels?.length > 1 ? { all_labels: item.labels } : {}), ...(item.description ? { about: item.description } : {}),
+      });
+    }
   }
   return { enabled: true, instruction: REFMOD_PIPELINE_INSTRUCTION, references };
 }

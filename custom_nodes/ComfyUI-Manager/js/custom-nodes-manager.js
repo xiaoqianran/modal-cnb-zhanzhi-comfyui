@@ -21,6 +21,25 @@ const gridId = "node";
 
 const INVALID_INSTALLATION_GUIDANCE = "This nodepack was not installed through ComfyUI-Manager, or its installation is damaged, so the Manager cannot update it. Reinstalling deletes its folder and installs the nodepack again.";
 
+// Compare dot-separated numeric version specs. Returns 1 if a > b, -1 if a < b,
+// 0 if equal, or null when either spec is not fully numeric (e.g. "nightly",
+// "1.2.3rc1").
+function compareVersionSpecs(a, b) {
+	const pa = String(a).split(".").map((x) => /^\d+$/.test(x) ? parseInt(x, 10) : NaN);
+	const pb = String(b).split(".").map((x) => /^\d+$/.test(x) ? parseInt(x, 10) : NaN);
+	if (pa.some(Number.isNaN) || pb.some(Number.isNaN)) {
+		return null;
+	}
+	const len = Math.max(pa.length, pb.length);
+	for (let i = 0; i < len; i++) {
+		const x = pa[i] || 0;
+		const y = pb[i] || 0;
+		if (x > y) return 1;
+		if (x < y) return -1;
+	}
+	return 0;
+}
+
 const pageHtml = `
 <div class="cn-manager cn-manager-dark">
 	<div class="cn-manager-grid"></div>
@@ -43,7 +62,6 @@ const ShowMode = {
 	UPDATE: "Update",
 	MISSING: "Missing",
 	FAVORITES: "Favorites",
-	ALTERNATIVES: "Alternatives",
 	IN_WORKFLOW: "In Workflow",
 	USED_IN_ANY_WORKFLOW: "Used In Any Workflow",
 	NOT_USED_IN_ANY_WORKFLOW: "Installed and Unused",
@@ -297,10 +315,6 @@ export class CustomNodesManager {
 		}, {
 			label: "Favorites",
 			value: ShowMode.FAVORITES,
-			hasData: false
-		}, {
-			label: "Alternatives of A1111",
-			value: ShowMode.ALTERNATIVES,
 			hasData: false
 		}];
 		this.filterList = filterList;
@@ -618,7 +632,7 @@ export class CustomNodesManager {
 			bindContainerResize: true,
 
 			cellResizeObserver: (rowItem, columnItem) => {
-				const autoHeightColumns = ['title', 'action', 'description', "alternatives"];
+				const autoHeightColumns = ['title', 'action', 'description'];
 				return autoHeightColumns.includes(columnItem.id)
 			},
 
@@ -636,9 +650,6 @@ export class CustomNodesManager {
 			rowFilter: (rowItem) => {
 
 				const searchableColumns = ["title", "author", "description"];
-				if (this.hasAlternatives()) {
-					searchableColumns.push("alternatives");
-				}
 
 				let shouldShown = grid.highlightKeywordsFilter(rowItem, searchableColumns, this.keywords);
 
@@ -751,10 +762,6 @@ export class CustomNodesManager {
 		distance += 1 - stars / 10000;
 		// score
 		return 1 / distance;
-	}
-
-	hasAlternatives() {
-		return this.filter === ShowMode.ALTERNATIVES
 	}
 
 	async handleImportFail(rowItem) {
@@ -876,7 +883,17 @@ export class CustomNodesManager {
 					if(version == 'nightly') {
 						return `<div>${safeVersion}</div><div>[${safeLatest}]</div>`;
 					}
-					return `<div>${safeVersion}</div><div>[↑${safeLatest}]</div>`;
+					// Flag an update only when the registry version is provably newer
+					// (cmp === 1). cmp === -1/0 means the local install is already
+					// current or newer (issue #3272: 1.78.1 was flagged as updatable
+					// to 1.47.0).
+					const cmp = compareVersionSpecs(rowItem.cnr_latest, version);
+					const serverChecked = rowItem.state === 'enabled';
+					const newer = cmp === null && serverChecked ? rowItem['update-state'] === 'true' : cmp === null || cmp === 1;
+					if(newer) {
+						return `<div>${safeVersion}</div><div>[↑${safeLatest}]</div>`;
+					}
+					return safeVersion;
 				}
 				return safeVersion;
 			}
@@ -909,16 +926,12 @@ export class CustomNodesManager {
 				if (rowItem.conflicts) {
 					list.push(`<div class="cn-pack-conflicts">${rowItem.conflicts} conflict${(rowItem.conflicts>1?'s':'')}</div>`);
 				}
+				if (rowItem.potentialConflicts) {
+					list.push(`<div class="cn-pack-conflicts">${rowItem.potentialConflicts} potential conflict${(rowItem.potentialConflicts>1?'s':'')}</div>`);
+				}
 				list.push('</div>');
 				return list.join("");
 			}
-		}, {
-			id: "alternatives",
-			name: "Alternatives",
-			width: 400,
-			maxWidth: 5000,
-			invisible: !this.hasAlternatives(),
-			classMap: 'cn-pack-desc'
 		}, {
 			id: 'description',
 			name: 'Description',
@@ -1004,11 +1017,6 @@ export class CustomNodesManager {
 	updateGrid() {
 		if (this.grid) {
 			this.grid.update();
-			if (this.hasAlternatives()) {
-				this.grid.showColumn("alternatives");
-			} else {
-				this.grid.hideColumn("alternatives");
-			}
 		}
 	}
 
@@ -1286,8 +1294,9 @@ export class CustomNodesManager {
 		list.push(`<div class="cn-nodes-list">`);
 	
 		nodesList.forEach((it, i) => {
+			const conflicts = it.conflicts || it.potentialConflicts;
 			let rowClass = 'cn-nodes-row'
-			if (it.conflicts) {
+			if (conflicts) {
 				rowClass += ' cn-nodes-conflict';
 			}
 
@@ -1296,8 +1305,9 @@ export class CustomNodesManager {
 			// extName via /customnode/getmappings, no server sanitize: escaped at the sink.
 			list.push(`<div class="cn-nodes-name">${sanitizeHTML(String(it.name))}</div>`);
 
-			if (it.conflicts) {
-				list.push(`<div class="cn-conflicts-list"><div class="cn-nodes-conflict cn-icon">${icons.conflicts}</div><b>Conflict with</b>${it.conflicts.map(c => {
+			if (conflicts) {
+				const label = it.conflicts ? 'Conflict with enabled packs' : 'Potential conflict if installed/enabled with';
+				list.push(`<div class="cn-conflicts-list"><div class="cn-nodes-conflict cn-icon">${icons.conflicts}</div><b>${label}</b>${conflicts.map(c => {
 					return `<div class="cn-nodes-pack" hash="${c.hash}">${c.title}</div>`;
 				}).join("<b>,</b>")}</div>`);
 			}
@@ -1340,6 +1350,7 @@ export class CustomNodesManager {
 		}
 
 		const conflictsMap = {};
+		const nodesMapByPack = new Map();
 
 		// add nodes data
 		Object.keys(data).forEach(k => {
@@ -1352,9 +1363,12 @@ export class CustomNodesManager {
 					// deduped
 					const eList = Array.from(new Set(nodes));
 
-					nodeItem.nodes = eList.length;
-					const nodesMap = {};
+					const nodesMap = nodesMapByPack.get(nodeItem) || {};
+					nodesMapByPack.set(nodeItem, nodesMap);
 					eList.forEach(extName => {
+						if (nodesMap[extName]) {
+							return;
+						}
 						nodesMap[extName] = {
 							name: extName
 						};
@@ -1366,6 +1380,7 @@ export class CustomNodesManager {
 						cList.push(nodeItem.key);
 					});
 					nodeItem.nodesMap = nodesMap;
+					nodeItem.nodes = Object.keys(nodesMap).length;
 				} else {
 					// should be removed
 					// console.log("not found", k, title, nodes)
@@ -1382,13 +1397,17 @@ export class CustomNodesManager {
 			cList.forEach(key => {
 				const nodeItem = node_packs[key];
 				const extItem = nodeItem.nodesMap[extName];
-				if(!extItem.conflicts) {
-					extItem.conflicts = []
+				// Catalog entries are not necessarily installed or enabled. Only
+				// enabled peers can conflict; inactive packs get a separate preview.
+				const conflictsList = cList.filter(k => k !== key && node_packs[k].state === 'enabled');
+				if (!conflictsList.length) {
+					return;
 				}
-				const conflictsList = cList.filter(k => k !== key);
+				const field = nodeItem.state === 'enabled' ? 'conflicts' : 'potentialConflicts';
+				extItem[field] = [];
 				conflictsList.forEach(k => {
 					const nItem = node_packs[k];
-					extItem.conflicts.push({
+					extItem[field].push({
 						key: k,
 						title: nItem.title, 
 						hash: nItem.hash
@@ -1402,6 +1421,7 @@ export class CustomNodesManager {
 			if (nodeItem.nodesMap) {
 				nodeItem.nodesList = Object.values(nodeItem.nodesMap);
 				nodeItem.conflicts = nodeItem.nodesList.filter(it => it.conflicts).length;
+				nodeItem.potentialConflicts = nodeItem.nodesList.filter(it => it.potentialConflicts).length;
 			}
 		})
 	
@@ -1851,6 +1871,21 @@ export class CustomNodesManager {
 		return allUsedNodes;
 	}
 
+	getNodepackByCnrId(cnr_id) {
+		let item = this.custom_nodes[cnr_id];
+		// comfy-core is ComfyUI itself, not a nodepack that is named so in another case
+		if(item || cnr_id == 'comfy-core') {
+			return item;
+		}
+
+		const normalized_id = String(cnr_id).toLowerCase();
+		for(let k in this.custom_nodes) {
+			if(k.toLowerCase() == normalized_id) {
+				return this.custom_nodes[k];
+			}
+		}
+	}
+
 	async getMissingNodes() {
 		let unresolved_missing_nodes = new Set();
 		let hashMap = {};
@@ -1875,7 +1910,7 @@ export class CustomNodesManager {
 						outdated_comfyui = true;
 					}
 
-					let item = this.custom_nodes[node.properties.cnr_id];
+					let item = this.getNodepackByCnrId(node.properties.cnr_id);
 					if(item) {
 						hashMap[item.hash] = true;
 					}
@@ -2061,41 +2096,6 @@ export class CustomNodesManager {
 		return hashMap;
 	}
 
-	async getAlternatives() {
-		const mode = manager_instance.datasrc_combo.value;
-		this.showStatus(`Loading alternatives (${mode}) ...`);
-		const res = await fetchData(`/customnode/alternatives?mode=${mode}`);
-		if (res.error) {
-			this.showError(`Failed to get alternatives: ${sanitizeHTML(String(res.error))}`);
-			return [];
-		}
-
-		const hashMap = {};
-		const items = res.data;
-
-		for(let i in items) {
-			let item = items[i];
-			let custom_node = this.custom_nodes[i];
-
-			if (!custom_node) {
-				console.log(`Not found custom node: ${item.id}`);
-				continue;
-			}
-
-			// tags (alter-list.json) is not server-transformed, so escape before innerHTML.
-			const tags = `${item.tags}`.split(",").map(tag => {
-				return `<div>${sanitizeHTML(tag.trim())}</div>`;
-			}).join("");
-
-			hashMap[custom_node.hash] = {
-				alternatives: `<div class="cn-tag-list">${tags}</div> ${item.description}`
-			}
-
-		}
-	
-		return hashMap;
-	}
-
 	async getUsedInAnyWorkflow() {
 		this.showStatus(`Loading workflow usage analysis ...`);
 		
@@ -2164,7 +2164,7 @@ export class CustomNodesManager {
 		// a server that was not restarted since its update still fetches every repository without skip_update
 		const res = await fetchData(`/customnode/getlist?mode=${mode}&skip_update=true`);
 		if (res.error) {
-			this.showError("Failed to get custom node list.");
+			this.showError(res.status === 403 && res.detail ? sanitizeHTML(res.detail) : "Failed to get custom node list.");
 			this.hideLoading();
 			return;
 		}
@@ -2214,8 +2214,6 @@ export class CustomNodesManager {
 				}
 			} else if(this.show_mode == ShowMode.MISSING) {
 				hashMap = await this.getMissingNodes();
-			} else if(this.show_mode == ShowMode.ALTERNATIVES) {
-				hashMap = await this.getAlternatives();
 			} else if(this.show_mode == ShowMode.FAVORITES) {
 				hashMap = await this.getFavorites();
 			} else if(this.show_mode == ShowMode.IN_WORKFLOW) {
@@ -2265,9 +2263,6 @@ export class CustomNodesManager {
 						}
 						if (value === ShowMode.MISSING) {
 							nodeItem['missing-node'] = "true";
-						}
-						if (typeof hashData === "object") {
-							Object.assign(nodeItem, hashData);
 						}
 					}
 				} else {

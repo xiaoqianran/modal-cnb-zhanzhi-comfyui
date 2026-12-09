@@ -111,12 +111,25 @@ def is_sam3(model_name):
     return os.path.basename(model_name).lower().startswith('sam3')
 
 
+def sam_model_files():
+    models = [x for x in folder_paths.get_filename_list("sams") if 'hq' not in x and (x.endswith('.pt') or x.endswith('.pth') or x.endswith('.safetensors'))]
+    # ComfyUI's own SAM3 nodes load the same file from the checkpoints folder
+    models += [x for x in folder_paths.get_filename_list("checkpoints") if is_sam3(x) and x not in models]
+    return models
+
+
+def sam_vit_kind(model_name):
+    if 'vit_h' in model_name:
+        return 'vit_h'
+    elif 'vit_l' in model_name:
+        return 'vit_l'
+    return 'vit_b'
+
+
 class SAMLoader:
     @classmethod
     def INPUT_TYPES(cls):
-        models = [x for x in folder_paths.get_filename_list("sams") if 'hq' not in x and (x.endswith('.pt') or x.endswith('.pth') or x.endswith('.safetensors'))]
-        # ComfyUI's own SAM3 nodes load the same file from the checkpoints folder
-        models += [x for x in folder_paths.get_filename_list("checkpoints") if is_sam3(x) and x not in models]
+        models = sam_model_files()
 
         if 'ESAM_ModelLoader_Zho' in nodes.NODE_CLASS_MAPPINGS:
             models.append('ESAM')
@@ -174,14 +187,7 @@ class SAMLoader:
             modelname = folder_paths.get_full_path("sams", model_name)
         else:
             modelname = folder_paths.get_full_path("sams", model_name)
-
-            if 'vit_h' in model_name:
-                model_kind = 'vit_h'
-            elif 'vit_l' in model_name:
-                model_kind = 'vit_l'
-            else:
-                model_kind = 'vit_b'
-
+            model_kind = sam_vit_kind(model_name)
             sam = core.load_sam(model_kind, modelname)
 
         size = os.path.getsize(modelname)
@@ -272,7 +278,7 @@ class DetailerForEach:
                     "positive": ("CONDITIONING",),
                     "negative": ("CONDITIONING",),
                     "denoise": ("FLOAT", {"default": 0.5, "min": 0.0001, "max": 1.0, "step": 0.01}),
-                    "feather": ("INT", {"default": 5, "min": 0, "max": 100, "step": 1}),
+                    "feather": ("INT", {"default": 5, "min": 0, "max": 1024, "step": 1}),
                     "noise_mask": ("BOOLEAN", {"default": True, "label_on": "enabled", "label_off": "disabled"}),
                     "force_inpaint": ("BOOLEAN", {"default": True, "label_on": "enabled", "label_off": "disabled"}),
                     "wildcard": ("STRING", {"multiline": True, "dynamicPrompts": False}),
@@ -282,7 +288,7 @@ class DetailerForEach:
                 "optional": {
                     "detailer_hook": ("DETAILER_HOOK",),
                     "inpaint_model": ("BOOLEAN", {"default": False, "label_on": "enabled", "label_off": "disabled"}),
-                    "noise_mask_feather": ("INT", {"default": 20, "min": 0, "max": 100, "step": 1}),
+                    "noise_mask_feather": ("INT", {"default": 20, "min": 0, "max": 1024, "step": 1}),
                     "scheduler_func_opt": ("SCHEDULER_FUNC",),
                     "tiled_encode": ("BOOLEAN", {"default": False, "label_on": "enabled", "label_off": "disabled"}),
                     "tiled_decode": ("BOOLEAN", {"default": False, "label_on": "enabled", "label_off": "disabled"}),
@@ -370,10 +376,12 @@ class DetailerForEach:
 
             seg_seed = seed + i if seg_seed is None else seg_seed
 
+            cropped_controls = {}
             if not isinstance(positive, str):
                 cropped_positive = [
                     [condition, {
-                        k: core.crop_condition_mask(v, image, seg.crop_region) if k == "mask" else v
+                        k: core.crop_condition_mask(v, image, seg.crop_region) if k == "mask" else
+                           core.crop_condition_control(v, image, seg.crop_region, cropped_controls) if k == "control" else v
                         for k, v in details.items()
                     }]
                     for condition, details in positive
@@ -384,7 +392,8 @@ class DetailerForEach:
             if not isinstance(negative, str):
                 cropped_negative = [
                     [condition, {
-                        k: core.crop_condition_mask(v, image, seg.crop_region) if k == "mask" else v
+                        k: core.crop_condition_mask(v, image, seg.crop_region) if k == "mask" else
+                           core.crop_condition_control(v, image, seg.crop_region, cropped_controls) if k == "control" else v
                         for k, v in details.items()
                     }]
                     for condition, details in negative
@@ -485,7 +494,7 @@ class DetailerForEachAutoRetry:
                     "positive": ("CONDITIONING",),
                     "negative": ("CONDITIONING",),
                     "denoise": ("FLOAT", {"default": 0.5, "min": 0.0001, "max": 1.0, "step": 0.01}),
-                    "feather": ("INT", {"default": 5, "min": 0, "max": 100, "step": 1}),
+                    "feather": ("INT", {"default": 5, "min": 0, "max": 1024, "step": 1}),
                     "noise_mask": ("BOOLEAN", {"default": True, "label_on": "enabled", "label_off": "disabled"}),
                     "force_inpaint": ("BOOLEAN", {"default": True, "label_on": "enabled", "label_off": "disabled"}),
                     "wildcard": ("STRING", {"multiline": True, "dynamicPrompts": False}),
@@ -496,7 +505,7 @@ class DetailerForEachAutoRetry:
                 "optional": {
                     "detailer_hook": ("DETAILER_HOOK",),
                     "inpaint_model": ("BOOLEAN", {"default": False, "label_on": "enabled", "label_off": "disabled"}),
-                    "noise_mask_feather": ("INT", {"default": 20, "min": 0, "max": 100, "step": 1}),
+                    "noise_mask_feather": ("INT", {"default": 20, "min": 0, "max": 1024, "step": 1}),
                     "scheduler_func_opt": ("SCHEDULER_FUNC",),
                     "tiled_encode": ("BOOLEAN", {"default": False, "label_on": "enabled", "label_off": "disabled"}),
                     "tiled_decode": ("BOOLEAN", {"default": False, "label_on": "enabled", "label_off": "disabled"}),
@@ -585,10 +594,12 @@ class DetailerForEachAutoRetry:
 
             seg_seed = seed + i if seg_seed is None else seg_seed
 
+            cropped_controls = {}
             if not isinstance(positive, str):
                 cropped_positive = [
                     [condition, {
-                        k: core.crop_condition_mask(v, image, seg.crop_region) if k == "mask" else v
+                        k: core.crop_condition_mask(v, image, seg.crop_region) if k == "mask" else
+                           core.crop_condition_control(v, image, seg.crop_region, cropped_controls) if k == "control" else v
                         for k, v in details.items()
                     }]
                     for condition, details in positive
@@ -599,7 +610,8 @@ class DetailerForEachAutoRetry:
             if not isinstance(negative, str):
                 cropped_negative = [
                     [condition, {
-                        k: core.crop_condition_mask(v, image, seg.crop_region) if k == "mask" else v
+                        k: core.crop_condition_mask(v, image, seg.crop_region) if k == "mask" else
+                           core.crop_condition_control(v, image, seg.crop_region, cropped_controls) if k == "control" else v
                         for k, v in details.items()
                     }]
                     for condition, details in negative
@@ -707,7 +719,7 @@ class DetailerForEachPipe:
                       "sampler_name": (comfy.samplers.KSampler.SAMPLERS,),
                       "scheduler": (core.get_schedulers(),),
                       "denoise": ("FLOAT", {"default": 0.5, "min": 0.0001, "max": 1.0, "step": 0.01}),
-                      "feather": ("INT", {"default": 5, "min": 0, "max": 100, "step": 1}),
+                      "feather": ("INT", {"default": 5, "min": 0, "max": 1024, "step": 1}),
                       "noise_mask": ("BOOLEAN", {"default": True, "label_on": "enabled", "label_off": "disabled"}),
                       "force_inpaint": ("BOOLEAN", {"default": True, "label_on": "enabled", "label_off": "disabled"}),
                       "basic_pipe": ("BASIC_PIPE", {"tooltip": "If the `ImpactDummyInput` is connected to the model in the basic_pipe, the inference stage is skipped."}),
@@ -720,7 +732,7 @@ class DetailerForEachPipe:
                       "detailer_hook": ("DETAILER_HOOK",),
                       "refiner_basic_pipe_opt": ("BASIC_PIPE",),
                       "inpaint_model": ("BOOLEAN", {"default": False, "label_on": "enabled", "label_off": "disabled"}),
-                      "noise_mask_feather": ("INT", {"default": 20, "min": 0, "max": 100, "step": 1}),
+                      "noise_mask_feather": ("INT", {"default": 20, "min": 0, "max": 1024, "step": 1}),
                       "scheduler_func_opt": ("SCHEDULER_FUNC",),
                       "tiled_encode": ("BOOLEAN", {"default": False, "label_on": "enabled", "label_off": "disabled"}),
                       "tiled_decode": ("BOOLEAN", {"default": False, "label_on": "enabled", "label_off": "disabled"}),
@@ -786,7 +798,7 @@ class FaceDetailer:
                      "positive": ("CONDITIONING",),
                      "negative": ("CONDITIONING",),
                      "denoise": ("FLOAT", {"default": 0.5, "min": 0.0001, "max": 1.0, "step": 0.01}),
-                     "feather": ("INT", {"default": 5, "min": 0, "max": 100, "step": 1}),
+                     "feather": ("INT", {"default": 5, "min": 0, "max": 1024, "step": 1}),
                      "noise_mask": ("BOOLEAN", {"default": True, "label_on": "enabled", "label_off": "disabled"}),
                      "force_inpaint": ("BOOLEAN", {"default": True, "label_on": "enabled", "label_off": "disabled"}),
 
@@ -813,7 +825,7 @@ class FaceDetailer:
                     "segm_detector_opt": ("SEGM_DETECTOR", ),
                     "detailer_hook": ("DETAILER_HOOK",),
                     "inpaint_model": ("BOOLEAN", {"default": False, "label_on": "enabled", "label_off": "disabled"}),
-                    "noise_mask_feather": ("INT", {"default": 20, "min": 0, "max": 100, "step": 1}),
+                    "noise_mask_feather": ("INT", {"default": 20, "min": 0, "max": 1024, "step": 1}),
                     "scheduler_func_opt": ("SCHEDULER_FUNC",),
                     "tiled_encode": ("BOOLEAN", {"default": False, "label_on": "enabled", "label_off": "disabled"}),
                     "tiled_decode": ("BOOLEAN", {"default": False, "label_on": "enabled", "label_off": "disabled"}),
@@ -979,12 +991,9 @@ class NoiseInjectionDetailerHookProvider:
     CATEGORY = "ImpactPack/Detailer"
 
     def doit(self, schedule_for_cycle, source, seed, start_strength, end_strength):
-        try:
-            hook = hooks.InjectNoiseHookForDetailer(source, seed, start_strength, end_strength,
-                                                    from_start=('from_start' in schedule_for_cycle))
-            return (hook, )
-        except Exception as e:
-            logging.error(f"[Impact Pack] NoiseInjectionDetailerHookProvider: 'ComfyUI Noise' custom node isn't installed. You must install 'BlenderNeko/ComfyUI Noise' extension to use this node.\t{e}")
+        hook = hooks.InjectNoiseHookForDetailer(source, seed, start_strength, end_strength,
+                                                from_start=('from_start' in schedule_for_cycle))
+        return (hook, )
 
 
 class VariationNoiseDetailerHookProvider:
@@ -1031,15 +1040,11 @@ class UnsamplerDetailerHookProvider:
 
     def doit(self, model, steps, start_end_at_step, end_end_at_step, cfg, sampler_name,
              scheduler, normalize, positive, negative, schedule_for_cycle):
-        try:
-            hook = hooks.UnsamplerDetailerHook(model, steps, start_end_at_step, end_end_at_step, cfg, sampler_name,
-                                               scheduler, normalize, positive, negative,
-                                               from_start=('from_start' in schedule_for_cycle))
+        hook = hooks.UnsamplerDetailerHook(model, steps, start_end_at_step, end_end_at_step, cfg, sampler_name,
+                                           scheduler, normalize, positive, negative,
+                                           from_start=('from_start' in schedule_for_cycle))
 
-            return (hook, )
-        except Exception as e:
-            logging.error(f"[Impact Pack] UnsamplerDetailerHookProvider: 'ComfyUI Noise' custom node isn't installed. You must install 'BlenderNeko/ComfyUI Noise' extension to use this node.\t{e}")
-            pass
+        return (hook, )
 
 
 class DenoiseSchedulerDetailerHookProvider(ImpactNode):
@@ -1081,6 +1086,103 @@ class CoreMLDetailerHookProvider(ImpactNode):
     def execute(cls, mode):
         hook = hooks.CoreMLHook(mode)
         return io.NodeOutput(hook)
+
+
+class CropRegionEqualMarginDetailerHookProvider(ImpactNode):
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="CropRegionEqualMarginDetailerHookProvider",
+            display_name="CropRegionEqualMarginDetailerHookProvider",
+            category="ImpactPack/Detailer",
+            description="Provides a hook that gives the long side of each crop region the margin that the crop_factor gives the short side, "
+                        "so a tall or wide bbox gets the same margin on all sides. Connect it to the detailer_hook of FaceDetailer or a detector.",
+            outputs=[io.Custom("DETAILER_HOOK").Output()],
+        )
+
+    @classmethod
+    def execute(cls):
+        return io.NodeOutput(hooks.CropRegionEqualMarginHook())
+
+
+class CropRegionXYFactorDetailerHookProvider(ImpactNode):
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="CropRegionXYFactorDetailerHookProvider",
+            display_name="CropRegionXYFactorDetailerHookProvider",
+            category="ImpactPack/Detailer",
+            description="Provides a hook that makes the crop region of each detected area from its box with `crop_factor_x` for the width and `crop_factor_y` for the height. "
+                        "This region replaces the one that the detector or FaceDetailer made with its own crop factor.",
+            inputs=[
+                io.Float.Input("crop_factor_x", default=3.0, min=1.0, max=100, step=0.1),
+                io.Float.Input("crop_factor_y", default=3.0, min=1.0, max=100, step=0.1),
+            ],
+            outputs=[io.Custom("DETAILER_HOOK").Output()],
+        )
+
+    @classmethod
+    def execute(cls, crop_factor_x, crop_factor_y):
+        hook = hooks.CropRegionXYFactorDetailerHook(crop_factor_x, crop_factor_y)
+        return io.NodeOutput(hook)
+
+
+class CropRegionMultipleDetailerHookProvider(ImpactNode):
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="CropRegionMultipleDetailerHookProvider",
+            display_name="CropRegionMultipleDetailerHookProvider",
+            category="ImpactPack/Detailer",
+            description="Provides a hook that makes the width and the height of each crop region a multiple of the given size. "
+                        "A crop region grows on both sides and stays inside the image. Where the image is too small for the grown size, "
+                        "the crop region takes the largest multiple that fits. Where a side of the image is shorter than the size, that side stays as it is.",
+            inputs=[
+                io.Int.Input("multiple", default=64, min=8, max=1024, step=8,
+                             tooltip="The width and the height of each crop region become a multiple of this size."),
+            ],
+            outputs=[io.Custom("DETAILER_HOOK").Output()],
+        )
+
+    @classmethod
+    def execute(cls, multiple):
+        return io.NodeOutput(hooks.CropRegionMultipleHook(multiple))
+
+
+class SamplingSizeDetailerHookProvider(ImpactNode):
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="SamplingSizeDetailerHookProvider",
+            display_name="SamplingSizeDetailerHookProvider",
+            category="ImpactPack/Detailer",
+            description="Provides a hook that makes the Detailer sample each crop region at the listed resolution whose aspect ratio is closest to it, "
+                        "so guide_size and max_size no longer set the size. Without force_inpaint they still decide which segments are skipped. "
+                        "The short side of each crop region grows to the ratio of that resolution. Where the image stops it, the other side shrinks, "
+                        "but not below the bbox.\n"
+                        "FaceDetailer needs the hook once. For SEGS, connect it to both the detector and the Detailer, "
+                        "or give the SEGS its crop regions with Apply Crop Region Hook (SEGS).",
+            inputs=[
+                io.String.Input("resolutions", multiline=True,
+                                default="1024x1024\n1152x896\n896x1152\n1216x832\n832x1216\n1344x768\n768x1344\n1536x640\n640x1536",
+                                tooltip="Resolutions as WIDTHxHEIGHT, separated by new lines, spaces or commas. With one resolution, every crop region is sampled at it. The preset widget below fills in a set of them."),
+            ],
+            outputs=[io.Custom("DETAILER_HOOK").Output()],
+        )
+
+    @classmethod
+    def execute(cls, resolutions):
+        sizes = []
+        for entry in resolutions.replace(",", " ").split():
+            match = re.fullmatch(r"(\d+)[xX](\d+)", entry)
+            if match is None or int(match[1]) == 0 or int(match[2]) == 0:
+                raise ValueError(f"[Impact Pack] SamplingSizeDetailerHookProvider: '{entry}' is not a resolution as WIDTHxHEIGHT.")
+            sizes.append((int(match[1]), int(match[2])))
+
+        if not sizes:
+            raise ValueError("[Impact Pack] SamplingSizeDetailerHookProvider: no resolution is given.")
+
+        return io.NodeOutput(hooks.SamplingSizeHook(sizes))
 
 
 class CustomSamplerDetailerHookProvider(ImpactNode):
@@ -1154,15 +1256,12 @@ class UnsamplerHookProvider:
 
     def doit(self, model, steps, start_end_at_step, end_end_at_step, cfg, sampler_name,
              scheduler, normalize, positive, negative, schedule_for_iteration):
-        try:
-            hook = None
-            if schedule_for_iteration == "simple":
-                hook = hooks.UnsamplerHook(model, steps, start_end_at_step, end_end_at_step, cfg, sampler_name,
-                                           scheduler, normalize, positive, negative)
+        hook = None
+        if schedule_for_iteration == "simple":
+            hook = hooks.UnsamplerHook(model, steps, start_end_at_step, end_end_at_step, cfg, sampler_name,
+                                       scheduler, normalize, positive, negative)
 
-            return (hook, )
-        except Exception as e:
-            logging.error(f"[Impact Pack] UnsamplerHookProvider: 'ComfyUI Noise' custom node isn't installed. You must install 'BlenderNeko/ComfyUI Noise' extension to use this node.\t{e}")
+        return (hook, )
 
 
 class NoiseInjectionHookProvider:
@@ -1185,14 +1284,11 @@ class NoiseInjectionHookProvider:
     CATEGORY = "ImpactPack/Upscale"
 
     def doit(self, schedule_for_iteration, source, seed, start_strength, end_strength):
-        try:
-            hook = None
-            if schedule_for_iteration == "simple":
-                hook = hooks.InjectNoiseHook(source, seed, start_strength, end_strength)
+        hook = None
+        if schedule_for_iteration == "simple":
+            hook = hooks.InjectNoiseHook(source, seed, start_strength, end_strength)
 
-            return (hook, )
-        except Exception as e:
-            logging.error(f"[Impact Pack] NoiseInjectionHookProvider: 'ComfyUI Noise' custom node isn't installed. You must install 'BlenderNeko/ComfyUI Noise' extension to use this node.\t{e}")
+        return (hook, )
 
 
 class DenoiseScheduleHookProvider(ImpactNode):
@@ -1667,7 +1763,7 @@ class FaceDetailerPipe:
                     "sampler_name": (comfy.samplers.KSampler.SAMPLERS,),
                     "scheduler": (core.get_schedulers(),),
                     "denoise": ("FLOAT", {"default": 0.5, "min": 0.0001, "max": 1.0, "step": 0.01}),
-                    "feather": ("INT", {"default": 5, "min": 0, "max": 100, "step": 1}),
+                    "feather": ("INT", {"default": 5, "min": 0, "max": 1024, "step": 1}),
                     "noise_mask": ("BOOLEAN", {"default": True, "label_on": "enabled", "label_off": "disabled"}),
                     "force_inpaint": ("BOOLEAN", {"default": True, "label_on": "enabled", "label_off": "disabled"}),
 
@@ -1689,7 +1785,7 @@ class FaceDetailerPipe:
                    },
                 "optional": {
                     "inpaint_model": ("BOOLEAN", {"default": False, "label_on": "enabled", "label_off": "disabled"}),
-                    "noise_mask_feather": ("INT", {"default": 20, "min": 0, "max": 100, "step": 1}),
+                    "noise_mask_feather": ("INT", {"default": 20, "min": 0, "max": 1024, "step": 1}),
                     "scheduler_func_opt": ("SCHEDULER_FUNC",),
                     "tiled_encode": ("BOOLEAN", {"default": False, "label_on": "enabled", "label_off": "disabled"}),
                     "tiled_decode": ("BOOLEAN", {"default": False, "label_on": "enabled", "label_off": "disabled"}),
@@ -1774,7 +1870,7 @@ class MaskDetailerPipe:
                     "scheduler": (core.get_schedulers(),),
                     "denoise": ("FLOAT", {"default": 0.5, "min": 0.0001, "max": 1.0, "step": 0.01}),
 
-                    "feather": ("INT", {"default": 5, "min": 0, "max": 100, "step": 1}),
+                    "feather": ("INT", {"default": 5, "min": 0, "max": 1024, "step": 1}),
                     "crop_factor": ("FLOAT", {"default": 3.0, "min": 1.0, "max": 10, "step": 0.1}),
                     "drop_size": ("INT", {"min": 1, "max": MAX_RESOLUTION, "step": 1, "default": 10}),
                     "refiner_ratio": ("FLOAT", {"default": 0.2, "min": 0.0, "max": 1.0}),
@@ -1786,7 +1882,7 @@ class MaskDetailerPipe:
                     "refiner_basic_pipe_opt": ("BASIC_PIPE", ),
                     "detailer_hook": ("DETAILER_HOOK",),
                     "inpaint_model": ("BOOLEAN", {"default": False, "label_on": "enabled", "label_off": "disabled"}),
-                    "noise_mask_feather": ("INT", {"default": 20, "min": 0, "max": 100, "step": 1}),
+                    "noise_mask_feather": ("INT", {"default": 20, "min": 0, "max": 1024, "step": 1}),
                     "bbox_fill": ("BOOLEAN", {"default": False, "label_on": "enabled", "label_off": "disabled"}),
                     "contour_fill": ("BOOLEAN", {"default": True, "label_on": "enabled", "label_off": "disabled"}),
                     "scheduler_func_opt": ("SCHEDULER_FUNC",),

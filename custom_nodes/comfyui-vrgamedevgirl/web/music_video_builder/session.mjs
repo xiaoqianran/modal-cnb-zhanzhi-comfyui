@@ -1,5 +1,6 @@
 import { normalizeOverlayClip, normalizeOverlayTrackState } from "../VRGDG_OverlayTrack.js";
 import { normalizeOverlayLayers, normalizeOverlayLayerTrack } from "./overlay_layers.mjs";
+import { normalizeThumbnailIntro } from "./thumbnail_state.mjs";
 import { transitionsForSession } from "./transition_actions.mjs";
 import { looksForSession } from "./look_actions.mjs";
 import {
@@ -786,6 +787,7 @@ export function createSession({
       scene_transitions: transitionsForSession(state),
       video_effects: looksForSession(state, "effect"),
       video_filters: looksForSession(state, "filter"),
+      thumbnail_intro: normalizeThumbnailIntro(state.thumbnailIntro),
       active_track: state.activeTrack,
       active_scene_id: state.activeId || "",
       timing_frozen: state.timingFrozen,
@@ -898,6 +900,7 @@ export function createSession({
       builder_story_layer: normalizeBuilderStoryLayer(state.builderStoryLayer),
       builder_storyboard_defaults: normalizeBuilderStoryboardDefaults(state.builderStoryboardDefaults),
       auto_build_preparation: normalizeAutoBuildPreparation(state.autoBuildPreparation),
+      auto_build_draft: state.autoBuildDraft || null,
       wizard_beta_draft: state.wizardBetaDraft,
       render_logs: normalizeRenderLogs(state.renderLogs),
       active_render_log_id: state.activeRenderLogId || "",
@@ -1079,6 +1082,7 @@ export function createSession({
         state.overlayTrack = normalizeOverlayTrackState(data.session.overlay_track || state.overlayTrack);
         state.overlayLayerTrack = normalizeOverlayLayerTrack(data.session.overlay_layer_track ?? data.session.fx_track ?? state.overlayLayerTrack);
         state.overlayLayers = normalizeOverlayLayers(data.session.overlay_layers ?? data.session.fx_clips ?? state.overlayLayers);
+        state.thumbnailIntro = normalizeThumbnailIntro(data.session.thumbnail_intro ?? state.thumbnailIntro);
         state.sceneTransitions = Array.isArray(data.session.scene_transitions) ? data.session.scene_transitions : (state.sceneTransitions || []);
         state.videoEffects = Array.isArray(data.session.video_effects) ? data.session.video_effects : (state.videoEffects || []);
         state.videoFilters = Array.isArray(data.session.video_filters) ? data.session.video_filters : (state.videoFilters || []);
@@ -1144,6 +1148,7 @@ export function createSession({
         state.builderStoryLayer = normalizeBuilderStoryLayer(data.session.builder_story_layer || {});
         state.builderStoryboardDefaults = normalizeBuilderStoryboardDefaults(data.session.builder_storyboard_defaults || data.session.builderStoryboardDefaults || {});
         state.autoBuildPreparation = normalizeAutoBuildPreparation(data.session.auto_build_preparation || data.session.autoBuildPreparation || {});
+        state.autoBuildDraft = data.session.auto_build_draft || null;
         state.wizardBetaDraft = data.session.wizard_beta_draft || null;
         state.renderLogs = normalizeRenderLogs(data.session.render_logs || state.renderLogs);
         state.activeRenderLogId = data.session.active_render_log_id || state.renderLogs[state.renderLogs.length - 1]?.id || "";
@@ -1365,6 +1370,7 @@ export function createSession({
       // fx_track and fx_clips are what the first builds saved these under, before they were called overlays. They are read once and saved under the new names.
       state.overlayLayerTrack = normalizeOverlayLayerTrack(session.overlay_layer_track ?? session.fx_track);
       state.overlayLayers = normalizeOverlayLayers(session.overlay_layers ?? session.fx_clips);
+      state.thumbnailIntro = normalizeThumbnailIntro(session.thumbnail_intro);
       state.sceneTransitions = Array.isArray(session.scene_transitions) ? session.scene_transitions : [];
       state.videoEffects = Array.isArray(session.video_effects) ? session.video_effects : [];
       state.videoFilters = Array.isArray(session.video_filters) ? session.video_filters : [];
@@ -1433,6 +1439,7 @@ export function createSession({
       state.builderStoryLayer = normalizeBuilderStoryLayer(session.builder_story_layer || {});
       state.builderStoryboardDefaults = normalizeBuilderStoryboardDefaults(session.builder_storyboard_defaults || session.builderStoryboardDefaults || {});
       state.autoBuildPreparation = normalizeAutoBuildPreparation(session.auto_build_preparation || session.autoBuildPreparation || {});
+      state.autoBuildDraft = session.auto_build_draft || null;
       state.wizardBetaDraft = session.wizard_beta_draft || null;
       resetBuilderETA();
       state.renderLogs = normalizeRenderLogs(session.render_logs);
