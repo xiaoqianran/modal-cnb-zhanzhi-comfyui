@@ -88,6 +88,7 @@
     "Wan/Wan21_Uni3C_controlnet_fp16.safetensors": "https://cnb.cool/ai-models/Kijai/WanVideo_comfy/-/lfs/d7dd1bfe5f34dea607a749d72f206908e76a908b9999cb28c53c3eb167ddd709"
   },
   "diffusion_models": {
+    "relayvsr_x2_lightx2v_int8_convrot.safetensors": "https://cnb.cool/zhan_zhi/Models/-/lfs/240e75e0c17cf2845d559b25254a230ff7458f81449d7a8c5e7e3fb8275c7b3c",
     "relayvsr_x4_int8_convrot.safetensors": "https://cnb.cool/zhan_zhi/Models/-/lfs/21303b3c5f9ab4e1fd3fe00df5dd2e0b343f0cf2e3d269e03a9872000a313a2e",
     "Cobijada_H3_Hybrid_Uncensored_pruned_hybrid_int8_convrot_pruned.safetensors": "https://cnb.cool/zhan_zhi/Models/-/lfs/85a4573a861810bfb250b3cc38f492870b6a3b01048feaa02a85bc7c511b7ca1",
     "qwen_image_2.1_bf16.safetensors": "https://cnb.cool/zhan_zhi/Models/-/lfs/89f4158d066cc33906a199fca85634f766892dd78f49b6698dabf187ac86c4bc",
@@ -270,6 +271,7 @@
    
   },
   "vae": {
+    "relayvsr_flash_vae_x2_fp32.safetensors": "https://cnb.cool/zhan_zhi/Models/-/lfs/b5bb0339acb5b52545911ea29a51b4c5b805776a779222b5a14591571f42e21c",
     "relayvsr_flash_vae_x4_fp32.safetensors": "https://cnb.cool/zhan_zhi/Models/-/lfs/7b8b8c99275fd5c4501b0589cc7b4c4506456a5df83160ef4e207e147b30f714",
     "qwen_image_2.1_vae_bf16.safetensors": "https://cnb.cool/zhan_zhi/Models/-/lfs/bb21f7473051e1ac368515dd3f2e15cd44d7a11748ee8823e1ddca3e4876b7c9",
     "minimax_h3_video_vae_int8_convrot.safetensors": "https://cnb.cool/ai-models/Kijai/MiniMax-H3-experimental/-/lfs/9bb2d96f218c76babd85e0611b85ca8fb330a90546c01a0005e8a58a59593410",

@@ -11,7 +11,7 @@
 - ★★★ | ★★｜MiniMax H3 文戏｜单采极速官流｜多图音频参考
 - MiniMax H3 ｜Pika Flex 6步加速｜RelayVSR 放大｜多图参考生视频 V2
 - NanoBanana 2 大香蕉 图片编辑 人物角色场景资产 API 调用
-- RelayVSR｜视频4倍高清放大
+- RelayVSR｜视频2倍+4倍高清放大
 
 ## 🎨 01 图片图像
 
