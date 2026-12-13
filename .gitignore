@@ -20,3 +20,9 @@ ComfyUI/models/loras/
 ComfyUI/models/text_encoders/
 ComfyUI/models/upscale_models/
 ComfyUI/models/vae/
+# Tela-H3 运行时日志（不进仓库）
+/Tela-H3/logs/
+/Tela-H3/.history/
+/Tela-H3/Tela-H3-Studio/outputs/latest_debug.log
+/Tela-H3/backup/
+/Tela-H3/.trash/
