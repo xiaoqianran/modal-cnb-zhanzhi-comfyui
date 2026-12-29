@@ -229,12 +229,12 @@ def gen_detection_hints_from_mask_area(x, y, mask, threshold, use_negative):
     return points, plabs
 
 
-def gen_negative_hints(w, h, x1, y1, x2, y2):
+def gen_negative_hints(h, w, x1, y1, x2, y2):
     npoints = []
     nplabs = []
 
-    y_step = max(3, int(w / 20))
-    x_step = max(3, int(h / 20))
+    y_step = max(3, int(h / 20))
+    x_step = max(3, int(w / 20))
 
     for i in range(10, h - 10, y_step):
         for j in range(10, w - 10, x_step):
@@ -294,6 +294,23 @@ def _finish_detail_image(image, w, h, detailer_hook, upscaled_images=None):
     return utils.tensor_resize(image, w, h).cpu()
 
 
+def apply_wildcard(wildcard_opt, wildcard_opt_concat_mode, model, clip, positive, seed):
+    if wildcard_opt is None or wildcard_opt.strip() == "":
+        return model, positive
+
+    processed = []
+    model, _, wildcard_positive = wildcards.process_with_loras(wildcard_opt, model, clip, seed=seed, processed=processed)
+    _, _, encoded_parts = processed
+
+    if not any(encoded_parts):
+        return model, positive
+
+    if wildcard_opt_concat_mode == "concat":
+        return model, nodes.ConditioningConcat().concat(positive, wildcard_positive)[0]
+
+    return model, [wildcard_positive[0].copy()]
+
+
 def enhance_detail(image, model, clip, vae, guide_size, guide_size_for_bbox, max_size, bbox, seed, steps, cfg,
                    sampler_name,
                    scheduler, positive, negative, denoise, noise_mask, force_inpaint,
@@ -314,18 +331,7 @@ def enhance_detail(image, model, clip, vae, guide_size, guide_size_for_bbox, max
         if noise_mask_feather > 0 and 'denoise_mask_function' not in model.model_options:
             model = utils.apply_differential_diffusion(model)
 
-    if wildcard_opt is not None and wildcard_opt != "":
-        model, _, wildcard_positive = wildcards.process_with_loras(wildcard_opt, model, clip)
-
-        if wildcard_opt_concat_mode == "concat":
-            positive = nodes.ConditioningConcat().concat(positive, wildcard_positive)[0]
-        else:
-            positive = wildcard_positive
-            positive = [positive[0].copy()]
-            if 'pooled_output' in wildcard_positive[0][1]:
-                positive[0][1]['pooled_output'] = wildcard_positive[0][1]['pooled_output']
-            elif 'pooled_output' in positive[0][1]:
-                del positive[0][1]['pooled_output']
+    model, positive = apply_wildcard(wildcard_opt, wildcard_opt_concat_mode, model, clip, positive, seed)
 
     h = image.shape[1]
     w = image.shape[2]
@@ -472,13 +478,7 @@ def enhance_detail_for_animatediff(image_frames, model, clip, vae, guide_size, g
     if noise_mask_feather > 0 and 'denoise_mask_function' not in model.model_options:
         model = utils.apply_differential_diffusion(model)
 
-    if wildcard_opt is not None and wildcard_opt != "":
-        model, _, wildcard_positive = wildcards.process_with_loras(wildcard_opt, model, clip)
-
-        if wildcard_opt_concat_mode == "concat":
-            positive = nodes.ConditioningConcat().concat(positive, wildcard_positive)[0]
-        else:
-            positive = wildcard_positive
+    model, positive = apply_wildcard(wildcard_opt, wildcard_opt_concat_mode, model, clip, positive, seed)
 
     h = image_frames.shape[1]
     w = image_frames.shape[2]
@@ -510,6 +510,11 @@ def enhance_detail_for_animatediff(image_frames, model, clip, vae, guide_size, g
 
     if detailer_hook is not None:
         new_w, new_h = detailer_hook.touch_scaled_size(new_w, new_h)
+
+    # ComfyUI before 0.3.65 has no crop_input and always crops.
+    if getattr(vae, "crop_input", True):
+        ratio = vae.spacial_compression_encode()
+        new_w, new_h = max(ratio, new_w // ratio * ratio), max(ratio, new_h // ratio * ratio)
 
     logging.info(f"Detailer: segment upscale for ({bbox_w, bbox_h}) | crop region {w, h} x {upscale} -> {new_w, new_h}")
 
@@ -1019,6 +1024,31 @@ def make_sam_mask(sam, segs, image, detection_hint, dilation,
     return mask
 
 
+def make_sam_mask_from_points(sam, images, points, plabs, threshold):
+    sam_obj = sam_wrapper_of(sam)
+    if isinstance(sam_obj, ESAMWrapper):
+        raise ValueError("[Impact Pack] SAMDetector (points): an ESAM model takes boxes, not points. Load a SAM, SAM2 or SAM3 model in 'SAMLoader (Impact)'.")
+
+    masks = torch.zeros(images.shape[:3], dtype=torch.float32, device="cpu")
+    if not points:
+        return masks
+
+    sam_obj.prepare_device()
+
+    try:
+        for i, image in enumerate(images):
+            comfy.model_management.throw_exception_if_processing_interrupted()
+            image = np.clip(255. * image[..., :3].cpu().numpy(), 0, 255).astype(np.uint8)
+            mask = utils.combine_masks2(sam_obj.predict(image, points, plabs, None, threshold))
+            if mask is not None:
+                masks[i] = mask
+
+    finally:
+        sam_obj.release_device()
+
+    return masks
+
+
 def generate_detection_hints(image, seg, center, detection_hint, dilated_bbox, mask_hint_threshold, use_small_negative,
                              mask_hint_use_negative):
     [x1, y1, x2, y2] = dilated_bbox
@@ -1221,7 +1251,7 @@ def segs_bitwise_and_mask(segs, mask):
         new_mask = np.bitwise_and(cropped_mask.astype(np.uint8), cropped_mask2)
         new_mask = new_mask.astype(np.float32) / 255.0
 
-        item = SEG(seg.cropped_image, new_mask, seg.confidence, seg.crop_region, seg.bbox, seg.label, None)
+        item = SEG(seg.cropped_image, new_mask, seg.confidence, seg.crop_region, seg.bbox, seg.label, seg.control_net_wrapper)
         items.append(item)
 
     return segs[0], items
@@ -1247,7 +1277,7 @@ def segs_bitwise_subtract_mask(segs, mask):
         new_mask = cv2.subtract(cropped_mask.astype(np.uint8), cropped_mask2)
         new_mask = new_mask.astype(np.float32) / 255.0
 
-        item = SEG(seg.cropped_image, new_mask, seg.confidence, seg.crop_region, seg.bbox, seg.label, None)
+        item = SEG(seg.cropped_image, new_mask, seg.confidence, seg.crop_region, seg.bbox, seg.label, seg.control_net_wrapper)
         items.append(item)
 
     return segs[0], items
@@ -1272,7 +1302,7 @@ def apply_mask_to_each_seg(segs, masks):
         new_mask = np.bitwise_and(cropped_mask.astype(np.uint8), cropped_mask2)
         new_mask = new_mask.astype(np.float32) / 255.0
 
-        item = SEG(seg.cropped_image, new_mask, seg.confidence, seg.crop_region, seg.bbox, seg.label, None)
+        item = SEG(seg.cropped_image, new_mask, seg.confidence, seg.crop_region, seg.bbox, seg.label, seg.control_net_wrapper)
         items.append(item)
 
     return segs[0], items
@@ -2116,8 +2146,9 @@ class ControlNetWrapper:
         if use_acn:
             if "ACN_AdvancedControlNetApply" in nodes.NODE_CLASS_MAPPINGS:
                 acn = nodes.NODE_CLASS_MAPPINGS['ACN_AdvancedControlNetApply']()
-                positive, negative, _ = acn.apply_controlnet(positive=positive, negative=negative, control_net=self.control_net, image=cnet_image,
-                                                             strength=self.strength, start_percent=0.0, end_percent=1.0)
+                apply_controlnet = acn.execute if hasattr(acn, 'execute') else acn.apply_controlnet
+                positive, negative, _ = apply_controlnet(positive=positive, negative=negative, control_net=self.control_net, image=cnet_image,
+                                                         strength=self.strength, start_percent=0.0, end_percent=1.0)
             else:
                 utils.try_install_custom_node('https://github.com/Kosinkadink/ComfyUI-Advanced-ControlNet',
                                               "To use 'ControlNetWrapper' for AnimateDiff, 'ComfyUI-Advanced-ControlNet' extension is required.")
@@ -2212,9 +2243,10 @@ class ControlNetAdvancedWrapper:
         if use_acn:
             if "ACN_AdvancedControlNetApply" in nodes.NODE_CLASS_MAPPINGS:
                 acn = nodes.NODE_CLASS_MAPPINGS['ACN_AdvancedControlNetApply']()
-                positive, negative, _ = acn.apply_controlnet(positive=positive, negative=negative, control_net=self.control_net, image=cnet_image,
-                                                             strength=self.strength, start_percent=self.start_percent, end_percent=self.end_percent,
-                                                             mask_optional=self.attn_mask)
+                apply_controlnet = acn.execute if hasattr(acn, 'execute') else acn.apply_controlnet
+                positive, negative, _ = apply_controlnet(positive=positive, negative=negative, control_net=self.control_net, image=cnet_image,
+                                                         strength=self.strength, start_percent=self.start_percent, end_percent=self.end_percent,
+                                                         mask_optional=self.attn_mask)
             else:
                 utils.try_install_custom_node('https://github.com/Kosinkadink/ComfyUI-Advanced-ControlNet',
                                               "To use 'ControlNetAdvancedWrapper' for AnimateDiff, 'ComfyUI-Advanced-ControlNet' extension is required.")
@@ -2345,6 +2377,9 @@ class PixelTiledKSampleUpscaler:
                                                                 save_temp_prefix=save_temp_prefix,
                                                                 hook=self.hook,
                                                                 tile_size=self.tile_size)
+
+        if 'noise_mask' in samples:
+            upscaled_latent['noise_mask'] = samples['noise_mask']
 
         refined_latent = self.tiled_ksample(upscaled_latent, upscaled_images)
 

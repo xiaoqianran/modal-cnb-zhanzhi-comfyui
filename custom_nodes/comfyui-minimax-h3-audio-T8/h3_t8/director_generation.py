@@ -304,6 +304,7 @@ def build_director_generation_prompt(
     resolve_ffmpeg()
 
     task = shot["task_type"].lower()
+    model_route_task = shot.get("reference_scope", {}).get("model_route_task", task)
     sound = raw_shot["sound"]
     if task not in {"t2va", "i2va", "fl2va", "l2va", "ref2va", "hybrid"}:
         raise ValueError(f"导演台暂不支持任务类型：{task}")
@@ -362,14 +363,19 @@ def build_director_generation_prompt(
         _FAST_H3_UNET_CANDIDATES
         if fast_enabled
         else _REF2VA_UNET_CANDIDATES
-        if task in {"ref2va", "hybrid"}
+        if model_route_task in {"ref2va", "hybrid"}
         else _UNET_CANDIDATES
     )
     unet = _pick_requested("diffusion_models", generation["unet"], unet_candidates, "H3 diffusion model")
     # A bounded header read is evidence for a warning, never a compatibility
     # gate.  Model filenames and unknown user LoRAs are not proof of a merge.
     unet_path = folder_paths.get_full_path("diffusion_models", unet)
-    merged_acceleration = inspect_h3_weight_file(unet_path).get("merged_acceleration", {}) if unet_path else {}
+    base_header = inspect_h3_weight_file(unet_path) if unet_path else {}
+    merged_acceleration = base_header.get("merged_acceleration", {})
+    report["base_weight_evidence"] = {"selected": unet, **{
+        key: base_header[key] for key in ("status", "scope", "dtype_counts",
+                                         "adaln_projections", "merged_acceleration")
+        if key in base_header}}
     if merged_acceleration.get("declared"):
         report["warnings"].append({
             "shot_id": shot_id,
@@ -404,7 +410,7 @@ def build_director_generation_prompt(
     # FastH3 V2 is already a trained 8-step diffusion checkpoint; applying the
     # ordinary H3 Turbo LoRA on top changes its learned-gate contract.
     lora_entries = []
-    legacy_turbo_route = task in {"t2va", "i2va"} and sound == "native" and not relay_enabled and not fast_enabled
+    legacy_turbo_route = model_route_task in {"t2va", "i2va"} and sound == "native" and not relay_enabled and not fast_enabled
     if sampling["mode"] in {"two_pass", "hyperflow"}:
         pass  # Stage-specific LoRA stacks are built from the unpatched base below.
     elif legacy_turbo_route:
@@ -804,7 +810,8 @@ def build_director_generation_prompt(
         }}
         graph["7"]["inputs"]["conditioning"] = [window_id, 0]
         report["lora_loaders"] = [{"node_id": window_id, "stage": "SINGLE",
-            "row_index": index, "row_id": row.get("id"), "source": "native_window_hooks"}
+            "row_index": row.get("row_index", index), "row_id": row.get("row_id"),
+            "source": "native_window_hooks"}
             for index, row in enumerate(scheduled_loras, 1)]
     from .director_stage_reuse import apply_stage_reuse
     if "reuse_mode" in sampling:

@@ -178,6 +178,10 @@ def upscale_2d(
         "audio_preserved": audio is not None,
         "video_only": audio is None,
     }
+    # Validate masks even when the target rounds to the existing grid.
+    mask, mask_status = spatial.resized_noise_mask(
+        latent, audio, plan, target_height, target_width, source_shape
+    )
     if plan is None and (height, width) == tuple(video.shape[-2:]):
         report.update(status="noop", model_loaded=False)
         return (
@@ -187,8 +191,6 @@ def upscale_2d(
             json.dumps(report),
         )
 
-    # Validate mask before allocating weights or running a partial result.
-    mask,mask_status=spatial.resized_noise_mask(latent,audio,plan,target_height,target_width,source_shape)
     if plan is not None and (height,width)==tuple(video.shape[-2:]):
         result=spatial.pad_content(video,plan)
         report.update(status="geometry_only",model_loaded=False,noise_mask=mask_status)
@@ -238,12 +240,14 @@ def upscale_2d(
                 predicted = network._forward_full(
                     normalized, (height, width), tier=sharpness
                 )
+                shared._check_prediction_shape(predicted, (*work.shape[:3], height, width))
                 if not torch.isfinite(predicted).all():
                     raise RuntimeError("2D visual resizer produced NaN or Inf")
                 restored = predicted[:, :, start - lo : end - lo] * std + mean
-                result[:, :, start:end] = restored.to(
-                    device=result.device, dtype=video.dtype
-                )
+                restored = restored.to(device=result.device, dtype=video.dtype)
+                if not torch.isfinite(restored).all():
+                    raise RuntimeError("2D visual resizer produced NaN or Inf in the output dtype")
+                result[:, :, start:end] = restored
                 calls += 1
                 del work, normalized, predicted, restored
             mm.throw_exception_if_processing_interrupted()

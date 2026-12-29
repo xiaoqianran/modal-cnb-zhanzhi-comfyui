@@ -10,8 +10,10 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { NumberInput } from '@/components/ui/number-input'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
 import {
   ResizableHandle,
   ResizablePanel,
@@ -27,11 +29,15 @@ import { getSegmentTrackPresentation } from '@/lib/multitrack-segment-style'
 import { computeSlotItems } from '@/lib/timeline-utils'
 import {
   applyCombinedTaskTexts,
+  formatJointTaskLabel,
   formatMultiTrackDurationTimecode,
   frameToSeconds,
   getSelectedTaskUserPrompt,
   getSelectedTaskUserPromptPatch,
   getMultiTrackTaskType,
+  isContextOverlapContinuityMode,
+  isJointTask,
+  MULTITRACK_CONTEXT_OVERLAP_OPTIONS,
   MULTITRACK_CONTINUITY_MODES,
   type getContextWindowTasks,
   MULTITRACK_DEFAULT_CONTINUITY_MODE,
@@ -39,6 +45,7 @@ import {
   MULTITRACK_DEFAULT_REF_IMAGE_SIZE,
   MULTITRACK_REF_IMAGE_SIZES,
   MULTITRACK_TASK_MODES,
+  normalizeContextOverlapFrames,
   parseMultiTrackDurationTimecode,
   segmentDuration,
 } from '@/lib/multitrack-utils'
@@ -271,12 +278,44 @@ export function TaskSegmentEditor({
   const hasSelectedContinuityTargets = selectedSegments?.some((item) => item.id !== firstTaskSegmentId) === true
   const isBulkEdit = selectedSegments != null && selectedSegments.length > 1 && onTrackSegmentsContentChange != null
   const singleWindowEntries = windowTasks.filter((task) => task.id === segment.id)
+  const windowGroupNumber = singleWindowEntries[0]?.segmentNumber
+  const windowGroup = windowTasks.filter((task) => task.segmentNumber === windowGroupNumber)
+  const windowRoot = windowGroup.length > 1
+    && singleWindowEntries.every((task) => task.segmentNumber === windowGroupNumber)
+    ? editableSegments.find((item) => item.id === windowGroup[0].id)
+    : undefined
   const canJoinWindow = isBulkEdit
     ? windowSelectionUpdates != null
     : singleWindowEntries.length > 0 && singleWindowEntries.every((task) => task.canJoin)
   const hasMixedContinuity = isBulkEdit && selectedSegments.some((item) => (
     (item.content.continuity_mode ?? MULTITRACK_DEFAULT_CONTINUITY_MODE) !== continuityMode
   ))
+  const jointDecode = isJointTask(segment, editableSegments[taskIndex + 1])
+  const contextOverlapFrames = normalizeContextOverlapFrames(segment.content.context_overlap_frames)
+  const canEditSegmentOverlap = (item: MultiTrackSegment) => (
+    item.id !== firstTaskSegmentId
+    && (item.content.task_mode ?? 'default') !== 'passthrough'
+    && isContextOverlapContinuityMode(item.content.continuity_mode ?? MULTITRACK_DEFAULT_CONTINUITY_MODE)
+  )
+  const overlapTargets = isBulkEdit
+    ? selectedSegments.filter(canEditSegmentOverlap)
+    : canEditSegmentOverlap(segment) ? [segment] : []
+  const canEditContextOverlap = overlapTargets.length > 0
+  const displayedContextOverlap = overlapTargets.length > 0
+    ? normalizeContextOverlapFrames(overlapTargets[0].content.context_overlap_frames)
+    : contextOverlapFrames
+  const hasMixedContextOverlap = overlapTargets.length > 1 && overlapTargets.some((item) => (
+    normalizeContextOverlapFrames(item.content.context_overlap_frames) !== displayedContextOverlap
+  ))
+  const jointTargets = (isBulkEdit ? selectedSegments : [segment]).filter(
+    (item) => item.content.task_mode !== 'passthrough',
+  )
+  const hasMixedJointDecode = jointTargets.length > 1 && jointTargets.some((item) => (
+    (item.content.joint_decode === true) !== (jointTargets[0].content.joint_decode === true)
+  ))
+  const displayedJointDecode = !hasMixedJointDecode
+    && jointTargets.length > 0
+    && jointTargets[0].content.joint_decode === true
   const windowLabel = windowTasks.some((task) => task.isChild)
     ? windowTasks.find((task) => task.id === segment.id)?.label : undefined
   const promptVariant: MultiTrackUserPromptVariant = segment.content.user_prompt_variant === 'b' ? 'b' : 'a'
@@ -586,6 +625,33 @@ export function TaskSegmentEditor({
     })))
   }
 
+  function handleContextOverlapChange(nextOverlap: number) {
+    const normalizedOverlap = normalizeContextOverlapFrames(nextOverlap)
+    if (!isBulkEdit) {
+      if (!canEditSegmentOverlap(segment)) return
+      onContentChange({ context_overlap_frames: normalizedOverlap })
+      return
+    }
+    if (overlapTargets.length === 0) return
+    onTrackSegmentsContentChange(overlapTargets.map((item) => ({
+      segmentId: item.id,
+      patch: { context_overlap_frames: normalizedOverlap },
+    })))
+  }
+
+  function handleJointDecodeChange(enabled: boolean) {
+    if (!isBulkEdit) {
+      if (mode === 'passthrough') return
+      onContentChange({ joint_decode: enabled })
+      return
+    }
+    if (jointTargets.length === 0) return
+    onTrackSegmentsContentChange(jointTargets.map((item) => ({
+      segmentId: item.id,
+      patch: { joint_decode: enabled },
+    })))
+  }
+
   function handleDeleteImage(imageId: string) {
     const image = images.find((item) => item.id === imageId)
     if (image?.shared_reference === true && onTrackSegmentsContentChange) {
@@ -802,6 +868,7 @@ export function TaskSegmentEditor({
             <div
               ref={imageDropZoneRef}
               data-testid="task-image-drop-zone"
+              data-multitrack-guide-target="image-area"
               aria-label={t('multitrack.taskImageDropZone')}
               className={cn(
                 'task-image-drop-zone flex h-full min-h-0 w-full items-center justify-center rounded-md border border-dashed transition-colors',
@@ -1051,6 +1118,7 @@ export function TaskSegmentEditor({
                     promptTab === 'user' ? 'bg-background text-primary hover:bg-background/90 hover:text-primary' : 'text-muted-foreground',
                   )}
                   onClick={() => setPromptTab('user')}
+                  data-multitrack-guide-target="user-prompt"
                 >
                   {t('multitrack.userPrompt')}
                 </Button>
@@ -1120,7 +1188,7 @@ export function TaskSegmentEditor({
           )}
           {editMode === 'combined' ? (
             <div className="flex min-h-0 flex-1 flex-col gap-1 p-2">
-              <div className="relative h-full min-h-0 flex-1 overflow-hidden rounded-md bg-card">
+              <div data-multitrack-guide-target="user-prompt" className="relative h-full min-h-0 flex-1 overflow-hidden rounded-md bg-card">
                 <PromptContentEditor
                   ariaLabel={t('multitrack.prompt')}
                   placeholder={promptPlaceholder}
@@ -1166,6 +1234,100 @@ export function TaskSegmentEditor({
               </div>
             </div>
           )}
+          {format === 'MiniMax' && jointTargets.length > 0 && (
+            <div
+              data-testid="task-motion-context-controls"
+              className="flex shrink-0 flex-nowrap items-center gap-4 overflow-x-auto border-t border-border px-3 py-2"
+            >
+              <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+                <TooltipProvider delayDuration={300}>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span className="text-xs text-muted-foreground">{t('multitrack.contextOverlapFrames')}</span>
+                    </TooltipTrigger>
+                    <TooltipContent side="bottom" className="max-w-80 whitespace-pre-line">
+                      {t('multitrack.contextOverlapFramesTooltip')}
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+                <Select
+                  disabled={!canEditContextOverlap}
+                  value={hasMixedContextOverlap ? '' : String(displayedContextOverlap)}
+                  onValueChange={(value) => handleContextOverlapChange(Number(value))}
+                >
+                  <SelectTrigger
+                    aria-label={t('multitrack.contextOverlapFrames')}
+                    className="h-7 w-20 bg-card text-xs tabular-nums"
+                  >
+                    <SelectValue placeholder={t('multitrack.mixedValue')} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {MULTITRACK_CONTEXT_OVERLAP_OPTIONS.map((frames) => (
+                      <SelectItem key={frames} value={String(frames)}>
+                        <span className="text-xs tabular-nums">{frames}</span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+                <TooltipProvider delayDuration={300}>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span className="text-xs text-muted-foreground">{t('multitrack.jointDecode')}</span>
+                    </TooltipTrigger>
+                    <TooltipContent side="bottom" className="max-w-80 whitespace-pre-line">
+                      {t('multitrack.jointDecodeTooltip')}
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+                <Switch
+                  aria-label={t('multitrack.jointDecode')}
+                  checked={displayedJointDecode}
+                  aria-checked={hasMixedJointDecode ? 'mixed' : displayedJointDecode}
+                  className={hasMixedJointDecode ? 'opacity-70' : undefined}
+                  onCheckedChange={handleJointDecodeChange}
+                />
+              </div>
+            </div>
+          )}
+          {windowRoot && (windowRoot.id === segment.id || onTrackSegmentsContentChange) && (
+            <div className="flex shrink-0 flex-nowrap items-center gap-4 overflow-x-auto border-t border-border px-3 py-2">
+              {([
+                {
+                  field: 'context_window_continuation',
+                  label: t('multitrack.contextWindowContinuation'),
+                  value: windowRoot.content.context_window_continuation ?? 70,
+                  min: 0, max: 100, step: 1,
+                },
+                {
+                  field: 'context_window_overlap',
+                  label: t('multitrack.contextWindowOverlap'),
+                  value: windowRoot.content.context_window_overlap ?? 39,
+                  min: 5, step: 17,
+                },
+              ] as const).map(({ field, label, value, min, step, ...limits }) => (
+                <div key={field} className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+                  <span className="text-xs text-muted-foreground">{label}</span>
+                  <NumberInput
+                    key={windowRoot.id}
+                    aria-label={label}
+                    className="w-24"
+                    value={value}
+                    min={min}
+                    step={step}
+                    {...limits}
+                    commitOnBlur
+                    onChange={(next) => {
+                      const patch = { [field]: min + Math.round((next - min) / step) * step }
+                      if (windowRoot.id === segment.id) onContentChange(patch)
+                      else onTrackSegmentsContentChange?.([{ segmentId: windowRoot.id, patch }])
+                    }}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
           </div>
         </ResizablePanel>
         </ResizablePanelGroup>
@@ -1174,7 +1336,7 @@ export function TaskSegmentEditor({
       <div className="relative flex shrink-0 items-center justify-between border-t border-dashed border-border p-2">
         <Tabs value={editMode} onValueChange={(value) => setEditMode(value as EditMode)} className={showEditModeToggle ? undefined : 'hidden'}>
           <TabsList className="h-8 bg-card">
-            <TabsTrigger value="individual" className="text-[10px]">{t('multitrack.individualEdit')}</TabsTrigger>
+            <TabsTrigger value="individual" className="text-[10px]" data-multitrack-guide-target={editMode === 'combined' ? 'individual-mode' : undefined}>{t('multitrack.individualEdit')}</TabsTrigger>
             <TabsTrigger value="combined" className="text-[10px]">{t('multitrack.combinedEdit')}</TabsTrigger>
           </TabsList>
         </Tabs>
@@ -1203,7 +1365,11 @@ export function TaskSegmentEditor({
           ) : (
             <div className="flex items-center gap-1 text-muted-foreground">
               <div className="flex flex-col items-center">
-                <span className="text-[10px] text-primary">{t('multitrack.taskNumber', { n: windowLabel ?? taskIndex + 1 })}</span>
+                <span className="text-[10px] text-primary">
+                  {t('multitrack.taskNumber', {
+                    n: formatJointTaskLabel(windowLabel ?? taskIndex + 1, jointDecode, t),
+                  })}
+                </span>
                 <span className="text-[10px] mt-0.5 tabular-nums">{formattedDuration}</span>
               </div>
               {onDurationChange && (
@@ -1233,7 +1399,7 @@ export function TaskSegmentEditor({
               <TooltipProvider delayDuration={300}>
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <SelectTrigger aria-label={t('multitrack.continuityMode')} className="h-8 w-28 bg-card text-[10px]">
+                    <SelectTrigger data-multitrack-guide-target="continuity-mode" aria-label={t('multitrack.continuityMode')} className="h-8 w-28 bg-card text-[10px]">
                       <SelectValue placeholder={t('multitrack.continuityMode')} />
                     </SelectTrigger>
                   </TooltipTrigger>
@@ -1264,7 +1430,7 @@ export function TaskSegmentEditor({
                       <SelectValue />
                     </SelectTrigger>
                   </TooltipTrigger>
-                  <TooltipContent side="bottom" className="max-w-72">
+                  <TooltipContent side="bottom" className="max-w-72 whitespace-pre-line">
                     {t('multitrack.refImageSizeTooltip')}
                   </TooltipContent>
                 </Tooltip>
@@ -1282,7 +1448,7 @@ export function TaskSegmentEditor({
             <TooltipProvider delayDuration={300}>
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <SelectTrigger aria-label={t('multitrack.taskMode')} className="h-8 w-24 bg-card text-[10px]">
+                  <SelectTrigger data-multitrack-guide-target="generation-type" aria-label={t('multitrack.taskMode')} className="h-8 w-24 bg-card text-[10px]">
                     <SelectValue />
                   </SelectTrigger>
                 </TooltipTrigger>

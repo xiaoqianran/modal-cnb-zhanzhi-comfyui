@@ -21,7 +21,15 @@ def test_actual_custom_op_registry_native_binary_and_hot_CPU_dispatch_are_conten
     contract = inspect_sol_kitchen(ck)
     assert contract == inspect_sol_kitchen(ck)
     assert contract["dispatch_content_verified"] and not contract["CUDA_execution_qualified"]
-    assert contract["CUDA_binary"]["sha256"] == "d41adbb507c46868446beb1d756d3953a4fc5b9187970baf83f7abe5993c58b9"
+    native_by_source = {
+        "a6cc073c46db51f1ff055065daa809ab217d642adfc8b0f552be049bbe18b4a3":
+            "d41adbb507c46868446beb1d756d3953a4fc5b9187970baf83f7abe5993c58b9",
+        "a9cbf1d900e68d0a4449ccff968fbe0793f5fbc88f29afcf4e90ac3e7fd0d579":
+            "5229f25c9886b2207b60162407d6da6d31b92a76a2763ac676124598b7f0e3d1",
+        "3356aaa7361606afbb5c573205800122337494070a14936b38658a9df719c8ba":
+            "e839d149d2a980df9e1dcb6489cc06c25e6bc0b6d4ef63e806989feb5715678c",
+    }
+    assert contract["CUDA_binary"]["sha256"] == native_by_source[contract["sources"]["comfy_kitchen"]]
     assert set(contract["candidates"]) == {"eager"}
     # One real tiny eager call establishes the native hot wrapper/cache state;
     # it is not a fake Sage function or any CUDA quality/performance evidence.
@@ -31,6 +39,45 @@ def test_actual_custom_op_registry_native_binary_and_hot_CPU_dispatch_are_conten
     assert inspect_sol_kitchen(ck) == contract
     assert eager._op_sol_attn._backend_fns[None] is selected
     assert (dict(ck.registry._backends), list(ck.registry._priority), set(ck.registry._disabled), cuda._C.sol_attn) == before
+    assert not torch.cuda.is_initialized()
+
+
+def test_rejects_unknown_source_even_with_registered_backend(tmp_path, monkeypatch):
+    module = importlib.import_module("comfy_kitchen.registry")
+    foreign = tmp_path / "registry.py"
+    foreign.write_bytes(b"# unaudited registry source\n")
+    monkeypatch.setattr(module, "__file__", str(foreign))
+    with pytest.raises(UnverifiedModelStack, match="fresh kernel-chain audit"):
+        inspect_sol_kitchen(ck)
+
+
+def test_key_order_cohort_rejects_changed_native_export_helper_or_binary(monkeypatch):
+    from h3_audio_t8_pkg import res_kitchen_identity as identity
+    cuda = importlib.import_module("comfy_kitchen.backends.cuda")
+    contract = inspect_sol_kitchen(ck)
+    if contract["sources"]["comfy_kitchen"] == identity._SOURCE_PINS["comfy_kitchen"]:
+        assert "sol_group_leaves" not in contract["CUDA_binary"]["exports"]
+        return
+    assert "sol_group_leaves" in contract["CUDA_binary"]["exports"]
+    constraints = importlib.import_module("comfy_kitchen.constraints")
+    with monkeypatch.context() as changed:
+        changed.setattr(cuda, "_sol_attn_head_dims_rule", constraints.sol_attn_head_dims_call_rule((128,)))
+        with pytest.raises(UnverifiedModelStack, match="head-width closure"):
+            inspect_sol_kitchen(ck)
+    modern = contract["sources"]["comfy_kitchen"] == identity._SOL_0245_PINS["comfy_kitchen"]
+    helpers = [(cuda, "sol_key_order"), (cuda, "_group_rows"), (cuda._C, "sol_group_leaves")]
+    if modern:
+        helpers += [(cuda, "_key_basis"), (cuda, "_sol_input_dtype_rule"),
+                    (cuda._C, "sol_group_top"), (cuda._C, "sol_key_basis")]
+    for owner, name in helpers:
+        with monkeypatch.context() as changed:
+            changed.setattr(owner, name, lambda: pytest.fail("foreign code executed"))
+            with pytest.raises(UnverifiedModelStack):
+                inspect_sol_kitchen(ck)
+    with monkeypatch.context() as changed:
+        changed.setattr(identity, "_SOL_0245_CUDA" if modern else "_SOL_0243_CUDA", "d41adbb507c46868446beb1d756d3953a4fc5b9187970baf83f7abe5993c58b9")
+        with pytest.raises(UnverifiedModelStack, match="source cohort"):
+            inspect_sol_kitchen(ck)
     assert not torch.cuda.is_initialized()
 
 
@@ -89,7 +136,7 @@ def test_actual_layout_and_Morton_cache_integrity_is_checked_without_mutation(mo
         sol._SOL_KERNEL_PARAMETERS[id(ck.sol_attn)] = frozenset(inspect.signature(ck.sol_attn).parameters)
         actual_entry = sol._SPANS[span_key]
         with monkeypatch.context() as changed:
-            changed.setitem(sol._SPANS, span_key, (layout, (0, 1), *actual_entry[2:]))
+            changed.setitem(sol._SPANS, span_key, (actual_entry[0], (0, 1), *actual_entry[2:]))
             with pytest.raises(UnverifiedModelStack, match="bounds"):
                 inspect_sol_caches(sol)
         assert inspect_sol_caches(sol) == actual

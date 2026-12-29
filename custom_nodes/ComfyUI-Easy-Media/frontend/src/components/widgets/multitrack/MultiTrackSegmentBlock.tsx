@@ -15,7 +15,7 @@ import { AudioWaveform } from '@/components/widgets/timeline/AudioWaveform'
 import { mediaContentToViewUrl } from '@/lib/media-url'
 import { activeTaskImages } from '@/lib/task-image-utils'
 import { useT } from '@/lib/i18n'
-import { formatMultiTrackTime, getMultiTrackTaskModeLabel } from '@/lib/multitrack-utils'
+import { formatJointTaskLabel, formatMultiTrackTime, getMultiTrackTaskModeLabel, getReferenceSampleRate, getReferenceVideoSample } from '@/lib/multitrack-utils'
 import { getSegmentTrackPresentation } from '@/lib/multitrack-segment-style'
 import { captureVideoPosterFrame } from '@/lib/video-utils'
 import type { SubtitleRecognitionMethod } from '@/lib/subtitle-recognition'
@@ -33,6 +33,7 @@ type SegmentBlockStyle = CSSProperties & {
 interface MultiTrackSegmentBlockProps {
   trackType: MultiTrackType
   segmentIndex: number
+  jointDecode?: boolean
   taskLabel?: string
   segment: MultiTrackSegment
   totalLength: number
@@ -78,6 +79,7 @@ function segmentRect(segment: MultiTrackSegment, totalLength: number, areaWidth:
 export function MultiTrackSegmentBlock({
   trackType,
   segmentIndex,
+  jointDecode,
   taskLabel,
   segment,
   totalLength,
@@ -154,15 +156,26 @@ export function MultiTrackSegmentBlock({
   const waveformEndRatio = sourceDurationFrames
     ? Math.max(waveformStartRatio, Math.min(1, (segment.end_frame - sourceOriginFrame) / sourceDurationFrames))
     : 1
-  const sourceStartTime = Math.max(
+  const sourceStart = Math.max(
     0,
     (segment.start_frame - sourceOriginFrame) / Math.max(frameRate, 1),
   )
+  const referenceSampleRate = trackType === 'video' && audioLockEnabled && !audioLocked
+    ? getReferenceSampleRate(segment.content, frameRate)
+    : undefined
+  const referenceStart = referenceSampleRate === undefined
+    ? undefined
+    : getReferenceVideoSample(segment, segment.start_frame, frameRate)
+  const sourceStartTime = referenceStart ? referenceStart.baseFrame / referenceStart.baseFps : sourceStart
   const taskModeLabel = getMultiTrackTaskModeLabel(segment.content.task_mode ?? 'default', t)
   const label = trackType === 'task'
     ? showTaskIndex
       ? t('multitrackSegment.taskLabel', {
-          n: taskLabel ?? segmentIndex + 1,
+          n: formatJointTaskLabel(
+            taskLabel ?? segmentIndex + 1,
+            jointDecode,
+            t,
+          ),
           mode: taskModeLabel,
         })
       : taskModeLabel
@@ -398,6 +411,9 @@ export function MultiTrackSegmentBlock({
         <div
           role="button"
           data-multitrack-segment=""
+          data-multitrack-guide-target={trackType === 'task'
+            ? (segmentIndex > 0 && segment.content.task_mode !== 'passthrough' ? 'task-segment continuity-task' : 'task-segment')
+            : undefined}
           tabIndex={0}
           className={`absolute top-1 bottom-1 flex items-center rounded select-none active:opacity-70 ${trackType === 'audio' ? 'overflow-visible' : 'overflow-hidden'} ${dimmed ? 'opacity-50' : ''}`}
           style={blockStyle}
@@ -476,6 +492,11 @@ export function MultiTrackSegmentBlock({
                   <span className="shrink-0 rounded-sm px-1 tabular-nums">
                     {durationLabel}
                   </span>
+                  {referenceSampleRate !== undefined && (
+                    <span className="truncate px-1 tabular-nums">
+                      {t('multitrack.referenceSampleRate', { fps: Number(referenceSampleRate.toPrecision(4)) })}
+                    </span>
+                  )}
                 </div>
                 {presentation.showThumbnail ? (
                   <div
@@ -532,6 +553,7 @@ export function MultiTrackSegmentBlock({
                   size="icon"
                   variant={sharedReference ? 'secondary' : 'ghost'}
                   data-testid={`${trackType}-shared-reference`}
+                  data-multitrack-guide-target="share"
                   aria-label={sharedReference ? t('multitrack.disableSharedReference') : t('multitrack.enableSharedReference')}
                   aria-pressed={sharedReference}
                   className={`absolute ${audioLockEnabled ? 'right-8' : 'right-2'} top-0.5 z-20 h-5 w-5 cursor-pointer bg-background/80 shadow-sm [&_svg]:!size-3 ${sharedReference ? 'text-highlight' : 'text-muted-foreground'}`}
@@ -563,6 +585,7 @@ export function MultiTrackSegmentBlock({
                     size="icon"
                     variant={audioLocked ? 'secondary' : 'ghost'}
                     data-testid={trackType === 'audio' ? 'audio-segment-lock' : 'video-segment-audio-lock'}
+                    data-multitrack-guide-target={trackType === 'audio' ? 'audio-lock' : 'video-lock'}
                     aria-label={audioLocked ? t('multitrack.unlockAudio') : t('multitrack.lockAudio')}
                     aria-pressed={audioLocked}
                     className={`absolute right-2 top-0.5 z-20 h-5 w-5 cursor-pointer bg-background/80 shadow-sm [&_svg]:!size-3 ${audioLocked ? 'text-highlight' : 'text-muted-foreground'}`}

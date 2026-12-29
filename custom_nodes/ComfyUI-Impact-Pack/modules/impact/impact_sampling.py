@@ -1,3 +1,4 @@
+import copy
 import inspect
 import logging
 
@@ -104,6 +105,15 @@ def ksampler(sampler_name, total_sigmas, extra_options={}, inpaint_options={}):
     return samplers.KSAMPLER(sampler_function, extra_options, inpaint_options)
 
 
+def with_noise_of_the_whole_schedule(sampler, total_sigmas):
+    sampler_function = getattr(sampler, 'sampler_function', None)
+    for sampler_name in WHOLE_SCHEDULE_NOISE_SAMPLERS:
+        if sampler_function is getattr(k_diffusion_sampling, f"sample_{sampler_name}"):
+            sampler = copy.copy(sampler)
+            sampler.sampler_function = ksampler(sampler_name, total_sigmas).sampler_function
+    return sampler
+
+
 PREVIEW_WINDOW = "impact_preview_window"
 DISPLAY_ID_OF_NO_NODE = "impact_preview_window"
 
@@ -190,17 +200,17 @@ def sample_with_custom_noise(model, add_noise, noise_seed, cfg, positive, negati
     return out, out_denoised
 
 
-def separated_sample(model, add_noise, seed, steps, cfg, sampler_name, scheduler, positive, negative,
-                     latent_image, start_at_step, end_at_step, return_with_leftover_noise, sigma_ratio=1.0, sampler_opt=None, noise=None, callback=None, scheduler_func=None):
-
+def sigmas_of_the_schedule(model, sampler_name, scheduler, steps, sampler_opt, scheduler_func):
     if scheduler_func is not None:
-        total_sigmas = scheduler_func(model, sampler_name, steps)
-    else:
-        if sampler_opt is None:
-            total_sigmas = calculate_sigmas(model, sampler_name, scheduler, steps)
-        else:
-            total_sigmas = calculate_sigmas(model, "", scheduler, steps)
+        return scheduler_func(model, sampler_name, steps)
+    return calculate_sigmas(model, sampler_name if sampler_opt is None else "", scheduler, steps)
 
+
+def separated_sample(model, add_noise, seed, steps, cfg, sampler_name, scheduler, positive, negative,
+                     latent_image, start_at_step, end_at_step, return_with_leftover_noise, sigma_ratio=1.0, sampler_opt=None, noise=None, callback=None, scheduler_func=None,
+                     span_part=None, refiner_start_at_step=None, first_sigma=None):
+
+    total_sigmas = sigmas_of_the_schedule(model, sampler_name, scheduler, steps, sampler_opt, scheduler_func)
     sigmas = total_sigmas
 
     if end_at_step is not None and end_at_step < (len(total_sigmas) - 1):
@@ -210,7 +220,20 @@ def separated_sample(model, add_noise, seed, steps, cfg, sampler_name, scheduler
 
     if start_at_step is not None:
         if start_at_step < (len(sigmas) - 1):
-            sigmas = sigmas[start_at_step:] * sigma_ratio
+            sigmas = sigmas[start_at_step:]
+            if first_sigma is not None:
+                sigmas = sigmas.clone()
+                sigmas[0] = first_sigma
+            if span_part is not None:
+                part_start, part_end = sigmas.new_tensor(span_part)
+                if sigmas[-1] == 0:
+                    # The torchsde BrownianTree of get_noise_sampler starts at the smallest positive sigma and raises RecursionError for noise reaching below it.
+                    if part_start > 0:
+                        return latent_image
+                else:
+                    position = (sigmas - sigmas[0]) / (sigmas[-1] - sigmas[0])
+                    sigmas = torch.lerp(sigmas[0], sigmas[-1], torch.lerp(part_start, part_end, position))
+            sigmas = sigmas * sigma_ratio
         else:
             if latent_image is not None:
                 return latent_image
@@ -219,6 +242,8 @@ def separated_sample(model, add_noise, seed, steps, cfg, sampler_name, scheduler
 
     if sampler_opt is None:
         impact_sampler = ksampler(sampler_name, total_sigmas)
+    elif refiner_start_at_step is not None and refiner_start_at_step < len(total_sigmas) - 1:
+        impact_sampler = with_noise_of_the_whole_schedule(sampler_opt, total_sigmas)
     else:
         impact_sampler = sampler_opt
 
@@ -257,16 +282,17 @@ def ksampler_wrapper(model, seed, steps, cfg, sampler_name, scheduler, positive,
         start_at_step = advanced_steps - steps
         end_at_step = start_at_step + math.floor(steps * (1.0 - refiner_ratio))
 
+        # Both parts have the same seed. An SDE sampler that made its noise for each part alone would add the same noise twice.
         temp_latent = separated_sample(model, True, seed, advanced_steps, cfg, sampler_name, scheduler,
                                        positive, negative, latent_image, start_at_step, end_at_step, True,
-                                       sigma_ratio=sigma_factor, sampler_opt=sampler_opt, noise=noise, scheduler_func=scheduler_func)
+                                       sigma_ratio=sigma_factor, sampler_opt=sampler_opt, noise=noise, scheduler_func=scheduler_func, refiner_start_at_step=end_at_step)
 
         if 'noise_mask' in latent_image:
             temp_latent = composite_masked(latent_image, temp_latent, latent_image['noise_mask'])
 
         refined_latent = separated_sample(refiner_model, False, seed, advanced_steps, cfg, sampler_name, scheduler,
                                           refiner_positive, refiner_negative, temp_latent, end_at_step, advanced_steps + 1, False,
-                                          sigma_ratio=sigma_factor, sampler_opt=sampler_opt, scheduler_func=scheduler_func)
+                                          sigma_ratio=sigma_factor, sampler_opt=sampler_opt, scheduler_func=scheduler_func, refiner_start_at_step=end_at_step)
 
     return refined_latent
 
@@ -296,10 +322,20 @@ class KSamplerAdvancedWrapper:
             return False
         return 'noise_sampler' in inspect.signature(sampler_function).parameters
 
+    def adds_noise_in_each_step(self):
+        return self.draws_noise_in_each_call() or (self.sampler_opt is None and self.params[2] in WHOLE_SCHEDULE_NOISE_SAMPLERS)
+
+    def sigma_at(self, steps, step):
+        model, _, sampler_name, scheduler, _, _, sigma_factor = self.params
+        sigmas = sigmas_of_the_schedule(model, sampler_name, scheduler, steps, self.sampler_opt, self.scheduler_func)
+        # LTXV[default], beta and a scheduler_func may give fewer sigmas than steps
+        return sigmas[min(step, len(sigmas) - 1)] * sigma_factor
+
     def sample_advanced(self, add_noise, seed, steps, latent_image, start_at_step, end_at_step, return_with_leftover_noise, hook=None,
-                        recovery_mode="ratio additional", recovery_sampler="AUTO", recovery_sigma_ratio=1.0, noise=None):
+                        recovery_mode="ratio additional", recovery_sampler="AUTO", recovery_sigma_ratio=1.0, noise=None, callback=None, sigma_in_latent=None):
 
         model, cfg, sampler_name, scheduler, positive, negative, sigma_factor = self.params
+        first_sigma = None if sigma_in_latent is None else sigma_in_latent / sigma_factor
 
         if hook is not None:
             model, seed, steps, cfg, sampler_name, scheduler, positive, negative, upscaled_latent = hook.pre_ksample_advanced(model, add_noise, seed, steps, cfg, sampler_name, scheduler,
@@ -316,12 +352,17 @@ class KSamplerAdvancedWrapper:
             base_image = None
             sigma_ratio = 1.0
 
+        divide_the_step = base_image is not None and recovery_mode == "ratio between" and self.sampler_opt is None and sampler_name in WHOLE_SCHEDULE_NOISE_SAMPLERS
+        if divide_the_step and add_noise and noise is None:
+            noise = Noise_RandomNoise(seed).generate_noise(latent_image)
+
         try:
             if sigma_ratio > 0:
                 latent_image = separated_sample(model, add_noise, seed, steps, cfg, sampler_name, scheduler,
                                                 positive, negative, latent_image, start_at_step, end_at_step,
-                                                return_with_leftover_noise, sigma_ratio=sigma_ratio * sigma_factor,
-                                                sampler_opt=self.sampler_opt, noise=noise, scheduler_func=self.scheduler_func)
+                                                return_with_leftover_noise, sigma_ratio=(1.0 if divide_the_step else sigma_ratio) * sigma_factor,
+                                                sampler_opt=self.sampler_opt, noise=noise, callback=callback, scheduler_func=self.scheduler_func,
+                                                span_part=(0.0, sigma_ratio) if divide_the_step else None, first_sigma=first_sigma)
         except ValueError as e:
             if str(e) == 'sigma_min and sigma_max must not be 0':
                 logging.warning("\nWARN: sampling skipped - sigma_min and sigma_max are 0")
@@ -340,10 +381,14 @@ class KSamplerAdvancedWrapper:
 
             latent_image = composite_masked(base_image, latent_image, noise_mask)
 
+            noise_outside_the_mask = noise * (1 - comfy.utils.reshape_mask(noise_mask, noise.shape)) if divide_the_step and add_noise else None
+
             try:
                 latent_image = separated_sample(model, add_noise, seed, steps, cfg, recovery_sampler, scheduler,
                                                 positive, negative, latent_image, start_at_step-compensate, end_at_step, return_with_leftover_noise,
-                                                sigma_ratio=recovery_sigma_ratio * sigma_factor, sampler_opt=self.sampler_opt, scheduler_func=self.scheduler_func)
+                                                sigma_ratio=(1.0 if divide_the_step else recovery_sigma_ratio) * sigma_factor, sampler_opt=self.sampler_opt,
+                                                noise=noise_outside_the_mask, callback=callback, scheduler_func=self.scheduler_func, span_part=(sigma_ratio, 1.0) if divide_the_step else None,
+                                                first_sigma=first_sigma)
             except ValueError as e:
                 if str(e) == 'sigma_min and sigma_max must not be 0':
                     logging.warning("\nWARN: sampling skipped - sigma_min and sigma_max are 0")

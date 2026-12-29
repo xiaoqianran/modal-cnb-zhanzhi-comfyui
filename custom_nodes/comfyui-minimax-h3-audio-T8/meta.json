@@ -1,4 +1,70 @@
 {
+  "tela_optional_backend": {
+    "preserved_registered_prefix": 855,
+    "registered_nodes": 856,
+    "release_version": "1.117.1",
+    "status": "experimental_opt_in",
+    "guide": "docs/TELA.md",
+    "backends": ["tela_local", "tela_service", "native"],
+    "nodes": [
+      "MiniMaxH3TelaCheckT8", "MiniMaxH3TelaRefsT8", "MiniMaxH3TelaLoRAT8",
+      "MiniMaxH3TelaOptionsT8", "MiniMaxH3TelaVideoT8", "MiniMaxH3TelaTwoPassT8",
+      "MiniMaxH3TelaResourcesT8"
+    ],
+    "two_pass_modes": ["split", "refine"],
+    "resources": {
+      "status": "released",
+      "default": "auto",
+      "local_budgets_mib": ["vram_mb", "ram_mb", "reserve_mb"],
+      "service_after": ["inherit", "immediate", "delayed"],
+      "service_budgets": "startup_only",
+      "device_monitor": "client_scoped"
+    },
+    "bundled_engine": false,
+    "automatic_model_patch_conversion": false,
+    "tests": ["tests/test_tela_client.py", "tests/test_tela_media.py", "tests/test_tela_nodes.py", "tests/test_tela_resources.py"]
+  },
+  "j20_audio_development": {
+    "nodes": [
+      "MiniMaxH3StereoFoldT8",
+      "MiniMaxH3AudioSpansT8",
+      "MiniMaxH3SpanMasterT8"
+    ],
+    "preserved_registered_prefix": 846,
+    "registered_nodes": 849,
+    "status": "experimental_opt_in",
+    "workflow_folder": "examples/workflows/111-j20",
+    "guide": "docs/RELEASE_1.112.0.md",
+    "release_version": "1.112.0",
+    "human_quality_accepted": true,
+    "acceptance_scope": "Only the reviewed 5 s audio spans and 2 s reference outpaint clips at 24 fps.",
+    "published": true
+  },
+  "moback_turbo_development": {
+    "status": "experimental_opt_in",
+    "nodes": [
+      "MiniMaxH3MoBackLoaderT8",
+      "MiniMaxH3MoBackAnchorsT8",
+      "MiniMaxH3MoBackEditT8"
+    ],
+    "preserved_registered_prefix": 843,
+    "registered_nodes": 846,
+    "guide": "docs/MOBACK.md",
+    "tasks": [
+      "text",
+      "background_images",
+      "edited_frames"
+    ],
+    "steps": [
+      "high",
+      "high",
+      "low",
+      "low"
+    ],
+    "backend": "MoBack-Turbo (standalone postprocess, not H3 weights)",
+    "source": "ShaoDingBao/ComfyUI-MoBack@dea9942910ab5c14ba69bcf57b17f8b55cb15f0b",
+    "human_quality_accepted": false
+  },
   "motion_reference_steer_development": {
     "status": "experimental_opt_in",
     "nodes": [
@@ -1615,7 +1681,7 @@
     ]
   },
   "name": "minimax-h3-audio-T8",
-  "version": "1.109.0",
+  "version": "1.117.1",
   "release_1_79_0": {
     "scope": "Dual-MODEL4+learned-upscale+4, KJ/Sol integration, official regular Topaz upscaling, R1 reliability, VDN upstream override coexistence",
     "qualification": "Reviewed two-segment8s prefix-lock sample accepted; old workflow defaults preserved.177 targetedCPU and62 VDN/Core checks passed; no GPU rerun for override gate removal.",

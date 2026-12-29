@@ -9,9 +9,12 @@ sm_80+); everything else falls back to the existing attention backend.
 
 import inspect
 import logging
+import math
 import re
 import sys
+from copy import copy
 from functools import partial
+from weakref import WeakValueDictionary, ref
 
 import torch
 
@@ -30,7 +33,7 @@ BLOCK_SIZE = 64
 _stats = {"sparse": 0, "dense_fallback": 0, "outside_range": 0,
           "dense_block": 0, "errors": 0}
 _seen = set()
-_BLOCK_INDEX_HOOKED = set()
+_BLOCK_INDEX_HOOKED = WeakValueDictionary()
 _SOL_KERNEL_PARAMETERS = {}
 
 
@@ -74,6 +77,8 @@ def parse_tau_profile(spec, count):
             level = float(value)
         except ValueError:
             raise ValueError(f"tau_profile entry {entry!r} has a non-numeric tau")
+        if not math.isfinite(level):
+            raise ValueError(f"tau_profile entry {entry!r} needs a finite tau")
         for block in parse_blocks(blocks, count):
             profile[block] = level
     return profile
@@ -97,7 +102,7 @@ def _install_block_index(model):
 
     for index, block in enumerate(blocks):
         block.register_forward_pre_hook(make_hook(index), with_kwargs=True)
-    _BLOCK_INDEX_HOOKED.add(id(model))
+    _BLOCK_INDEX_HOOKED[id(model)] = model
     return True
 
 
@@ -163,7 +168,7 @@ def morton_perm(grid, device, curve="3d"):
     hit = _PERM_CACHE.get(key)
     if hit is None:
         frames, height, width = key[0]
-        linear = torch.arange(frames * height * width, dtype=torch.int64)
+        linear = torch.arange(frames * height * width, dtype=torch.int64, device='cpu')
         area = height * width
         z = linear // area
         rem = linear - z * area
@@ -195,12 +200,12 @@ def _h3_log_once(message):
     _log_once(("h3", message), f"H3 Morton: {message}")
 
 
-_INSTALLED = set()
+_INSTALLED = WeakValueDictionary()
 _PATCHED_LAYOUTS = set()
 BLOCK_SIZE = 64  # kernel block size; the permutation is aligned to this grid
 _DEVICE_CACHE = {}
-# id(position_ids) -> (layout, span). The layout is kept alive deliberately so
-# the id cannot be recycled underneath us; there is one entry per distinct shape.
+# Legacy Core: index by position_ids, but do not pin every past layout/tensor.
+# Check the owner on lookup and teardown because Python may recycle object ids.
 _SPANS = {}
 
 
@@ -214,16 +219,17 @@ def _perm_for(grid, curve, device, start):
     conditioning rows, which the exact-KV sink already keeps exact.
     """
     pad = (-int(start)) % BLOCK_SIZE
-    key = (tuple(grid), curve, str(device), pad)
+    key = (tuple(grid), curve, 'cpu', pad)
     hit = _DEVICE_CACHE.get(key)
     if hit is None:
-        perm, inverse = morton_perm(grid, device, curve)
+        perm, inverse = morton_perm(grid, 'cpu', curve)
         if pad:
             perm = torch.roll(perm, pad)
             inverse = torch.argsort(perm)
         hit = (perm, inverse)
         _DEVICE_CACHE[key] = hit
-    return hit
+    # Never keep GPU allocations alive across DynamicVRAM scopes.
+    return hit[0].to(device), hit[1].to(device)
 
 
 def _video_span(layout, latent_t, latent_h, latent_w):
@@ -269,10 +275,94 @@ def _patch_packed_layout(module):
         # needs THOSE query rows dense, not the (possibly huge) reference rows.
         audio = next(((a, b) for a, b, kind in segs if kind == "audio"), None)
         if torch.is_tensor(getattr(self, "position_ids", None)) and bounds is not None:
-            _SPANS[id(self.position_ids)] = (self, bounds, audio, span)
+            key = id(self.position_ids)
+            registry = _SPANS
+
+            def on_release(owner):
+                entry = registry.get(key)
+                if entry is not None and entry[0] is owner:
+                    registry.pop(key, None)
+
+            registry[key] = (ref(self, on_release), bounds, audio, span)
 
     layout_cls.__init__ = __init__
     _PATCHED_LAYOUTS.add(id(layout_cls))
+
+
+def _morton_enabled(options, tokens):
+    if not options.get("sol_morton"):
+        return False
+    gate = options.get("sol_compose")
+    if not gate:
+        return True
+    if tokens < gate["min_tokens"]:
+        return False
+    sigmas = options.get("sigmas")
+    return sigmas is None or gate["sigma_end"] <= float(sigmas[0]) <= gate["sigma_start"]
+
+
+def _morton_mods(segments, start, stop, perm):
+    """Keep every video's AdaLN index with its token, including masked denoise."""
+    result = list(segments)
+    for i, (a, b, row) in enumerate(result):
+        if b <= start or a >= stop:
+            continue
+        if a != start or b != stop:
+            _h3_log_once("modulation splits or crosses video; Morton inactive")
+            return None
+        if torch.is_tensor(row) and row.ndim:
+            if row.shape[0] != stop - start:
+                _h3_log_once("modulation length differs from video; Morton inactive")
+                return None
+            result[i] = (a, b, row.index_select(0, perm.to(row.device)))
+    return result
+
+
+def _morton_stack(run, h, t_emb, mods, layout, options, *args, **kwargs):
+    """Reorder outside Core's per-block malloc scopes. Never modify shared layouts."""
+    segments = getattr(layout, "segments", ())
+    bounds = next(((a, b) for a, b, kind in segments if kind == "video"), None)
+    audio = next(((a, b) for a, b, kind in segments if kind == "audio"), None)
+    if bounds is None:
+        return run(h, t_emb, mods, layout, options, *args, **kwargs)
+    missing = object()
+    keys = ("sol_h3_video_span", "sol_h3_audio_span", "minimax_h3_layout")
+    saved = {key: options.get(key, missing) for key in keys}
+    try:
+        options["sol_h3_video_span"], options["sol_h3_audio_span"] = bounds, audio
+        if not torch.is_tensor(h) or h.ndim != 2 or not _morton_enabled(options, h.shape[0]):
+            return run(h, t_emb, mods, layout, options, *args, **kwargs)
+        signature = getattr(layout, "signature", ())
+        pos = getattr(layout, "position_ids", None)
+        span = _video_span(layout, *signature[1:4]) if len(signature) >= 4 else None
+        if (not span or not torch.is_tensor(pos) or pos.shape[0] != h.shape[0]
+                or not 0 <= bounds[0] < bounds[1] <= h.shape[0]):
+            _h3_log_once("video layout does not match hidden states; Morton inactive")
+            return run(h, t_emb, mods, layout, options, *args, **kwargs)
+        start, stop, grid = span
+        curve = options.get("sol_morton_curve", "3d")
+        perm, inverse = _perm_for(grid, curve, "cpu", start)
+        moved = _morton_mods(mods, start, stop, perm)
+        if moved is None:
+            return run(h, t_emb, mods, layout, options, *args, **kwargs)
+        rows = torch.arange(h.shape[0], device="cpu")
+        rows[start:stop] = perm + start
+        ordered = copy(layout)
+        ordered.position_ids = pos.index_select(0, rows.to(pos.device))
+        if saved["minimax_h3_layout"] is layout:
+            options["minimax_h3_layout"] = ordered
+        _h3_log_once(f"ACTIVE: video span [{start}, {stop}), grid {grid}, curve {curve}")
+        out = run(h.index_select(0, rows.to(h.device)), t_emb, moved, ordered, options, *args, **kwargs)
+        if not torch.is_tensor(out) or out.shape[0] != h.shape[0]:
+            raise RuntimeError("H3 Morton: block stack changed the token count; cannot restore order")
+        rows[start:stop] = inverse + start
+        return out.index_select(0, rows.to(out.device))
+    finally:
+        for key, value in saved.items():
+            if value is missing:
+                options.pop(key, None)
+            else:
+                options[key] = value
 
 
 def install_h3_morton(model):
@@ -283,13 +373,29 @@ def install_h3_morton(model):
         if not hasattr(model, attr):
             raise RuntimeError(f"MiniMax-H3 Morton needs .{attr} on the diffusion model")
 
+    original_run_blocks = getattr(model, "_run_blocks", None)
+    if callable(original_run_blocks):
+        def _run_blocks(h, t_emb, mod_segments, layout, transformer_options, *args, **kwargs):
+            return _morton_stack(original_run_blocks, h, t_emb, mod_segments, layout,
+                                 transformer_options, *args, **kwargs)
+
+        model._run_blocks = _run_blocks
+        _INSTALLED[id(model)] = model
+        return
+
+    # Older Core calls blocks inline; only that path needs layout registration.
     _patch_packed_layout(sys.modules[type(model).__module__])
 
     original_forward = model._forward
     original_rope_freqs = model.rope_freqs
 
     def _forward(x, timestep, context, transformer_options={}, **kwargs):
-        previous = getattr(model, "_sol_morton_active", False)
+        missing = object()
+        previous = {key: vars(model).get(key, missing) for key in (
+            "_sol_morton_active", "_sol_morton_curve", "_sol_transformer_options",
+            "_sol_morton_span", "_sol_morton_state")}
+        spans = {key: transformer_options.get(key, missing)
+                 for key in ("sol_h3_video_span", "sol_h3_audio_span")}
         model._sol_morton_active = bool(transformer_options.get("sol_morton"))
         model._sol_morton_curve = transformer_options.get("sol_morton_curve", "3d")
         model._sol_transformer_options = transformer_options
@@ -297,12 +403,12 @@ def install_h3_morton(model):
             return original_forward(x, timestep, context,
                                     transformer_options=transformer_options, **kwargs)
         finally:
-            model._sol_morton_active = previous
-            model._sol_morton_span = None
-            model._sol_morton_state = None
-            model._sol_transformer_options = None
-            transformer_options.pop("sol_h3_video_span", None)
-            transformer_options.pop("sol_h3_audio_span", None)
+            for target, saved in ((vars(model), previous), (transformer_options, spans)):
+                for key, value in saved.items():
+                    if value is missing:
+                        target.pop(key, None)
+                    else:
+                        target[key] = value
 
     def rope_freqs(position_ids, device):
         """Publish the layout only. Permuting happens in the block hook, which is
@@ -310,11 +416,12 @@ def install_h3_morton(model):
         model._sol_morton_span = None
         model._sol_morton_state = None
         entry = _SPANS.get(id(position_ids))
-        if entry is None:
+        owner = entry[0]() if entry is not None else None
+        if owner is None or owner.position_ids is not position_ids:
             _h3_log_once("no layout registered; Morton and the conditioning sink are inactive")
             return original_rope_freqs(position_ids, device)
 
-        _layout, bounds, audio, span = entry
+        _, bounds, audio, span = entry
         # Publish the video-segment boundary so the attention override can keep
         # the conditioning rows (text / audio / reference) exact.
         options = getattr(model, "_sol_transformer_options", None)
@@ -338,7 +445,7 @@ def install_h3_morton(model):
             if state is None:
                 return None
             # Hidden states are already reordered; reuse the table built once.
-            return args[:3] + (state[1],) + tuple(args[4:])
+            return args[:2] + (state[2], state[1]) + tuple(args[4:])
 
         model._sol_morton_state = None
         span = getattr(model, "_sol_morton_span", None)
@@ -357,10 +464,14 @@ def install_h3_morton(model):
                       f"does not match {h.shape[0]} tokens; inactive")
             return None
 
+        if not _morton_enabled(model._sol_transformer_options, h.shape[0]):
+            return None
         curve = getattr(model, "_sol_morton_curve", "3d")
-        _h3_log_once(f"ACTIVE: video span [{start}, {stop}), grid {grid}, "
-                     f"curve {curve}")
         perm, inverse = _perm_for(grid, curve, h.device, start)
+        moved = _morton_mods(args[2], start, stop, perm)
+        if moved is None:
+            return None
+        _h3_log_once(f"ACTIVE: video span [{start}, {stop}), grid {grid}, curve {curve}")
         h = h.clone()
         h[start:stop] = h[start:stop][perm]
 
@@ -370,8 +481,8 @@ def install_h3_morton(model):
         full[start:stop] = perm + start
         rope = rope.index_select(1, full)
 
-        model._sol_morton_state = (inverse, rope)
-        return (h,) + args[1:3] + (rope,) + tuple(args[4:])
+        model._sol_morton_state = (inverse, rope, moved)
+        return (h, args[1], moved, rope) + tuple(args[4:])
 
     def post_hook(_module, _args, output):
         state = getattr(model, "_sol_morton_state", None)
@@ -380,7 +491,7 @@ def install_h3_morton(model):
         if state is None or span is None:
             return None
         start, stop, _grid = span
-        inverse, _rope = state
+        inverse, _rope, _moved = state
         if not torch.is_tensor(output) or output.shape[0] < stop:
             logging.error("[sol_attn] H3 Morton: block stack changed the token count "
                           f"({tuple(output.shape)}); cannot restore order")
@@ -395,7 +506,7 @@ def install_h3_morton(model):
     for block in model.blocks:
         block.register_forward_pre_hook(pre_hook)
     model.blocks[-1].register_forward_hook(post_hook)
-    _INSTALLED.add(id(model))
+    _INSTALLED[id(model)] = model
 
 
 
@@ -688,7 +799,7 @@ def _compose_module_patch(module, patched_forward):
     return forward
 
 
-_COMPOSE_HOOKED = set()
+_COMPOSE_HOOKED = WeakValueDictionary()
 
 
 def _install_compose_hooks(model, attn_attr):
@@ -719,7 +830,7 @@ def _install_compose_hooks(model, attn_attr):
 
     for block in model.blocks:
         block.register_forward_pre_hook(pre_hook)
-    _COMPOSE_HOOKED.add(id(model))
+    _COMPOSE_HOOKED[id(model)] = model
 
 
 def _apply_patch(model, *, tau, start_percent, end_percent, min_tokens,
@@ -728,6 +839,17 @@ def _apply_patch(model, *, tau, start_percent, end_percent, min_tokens,
                  centroid_tail=True, reuse_qkv_memory=False):
     diffusion_model = model.get_model_object("diffusion_model")
     is_h3 = hasattr(diffusion_model, "rope_freqs") and hasattr(diffusion_model, "_forward")
+
+    # Validate before installing any hooks on the shared diffusion model.
+    if not all(math.isfinite(v) for v in (tau, start_percent, end_percent)):
+        raise ValueError("Sol-Attn tau and percentage bounds must be finite")
+    blocks = getattr(diffusion_model, "blocks", None)
+    count = len(blocks) if blocks is not None else 0
+    dense = parse_blocks(dense_blocks, count)
+    profile = parse_tau_profile(tau_profile or "", count)
+    if morton and count and len(dense) == count:
+        logging.info("[sol_attn] Morton inactive: all blocks explicitly dense")
+        morton = False
 
     # H3 publishes its segment layout from the same hooks Morton uses, so the
     # conditioning sink needs them installed even when reordering is off.
@@ -740,10 +862,6 @@ def _apply_patch(model, *, tau, start_percent, end_percent, min_tokens,
             f"[sol_attn] Morton skipped: {type(diffusion_model).__name__} is not "
             "MiniMax-H3. Sol-Attn itself still applies.")
 
-    blocks = getattr(diffusion_model, "blocks", None)
-    count = len(blocks) if blocks is not None else 0
-    dense = parse_blocks(dense_blocks, count)
-    profile = parse_tau_profile(tau_profile or "", count)
     if (dense or profile) and not _install_block_index(diffusion_model):
         logging.warning(
             f"[sol_attn] dense_blocks/tau_profile ignored: "
@@ -792,6 +910,9 @@ def _apply_patch(model, *, tau, start_percent, end_percent, min_tokens,
     if reorder:
         m.model_options["transformer_options"]["sol_morton"] = True
         m.model_options["transformer_options"]["sol_morton_curve"] = morton_curve
+    else:
+        m.model_options["transformer_options"].pop("sol_morton", None)
+        m.model_options["transformer_options"].pop("sol_morton_curve", None)
     reset_sol_attn_stats()
     return io.NodeOutput(m)
 

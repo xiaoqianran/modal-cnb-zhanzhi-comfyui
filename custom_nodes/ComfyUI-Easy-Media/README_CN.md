@@ -103,6 +103,8 @@ v1.3.0 新增多轨项目流水线，将时间线编排、逐段生成、上下�
 
 连续多选任务片段并选择 **上下文(窗口)** 即可建组。选区首段是起点，除最后一段外，各段时长须相同。编辑器会显示 `1`、`1-2`、`1-3` 等编号，项目按片段 `1` 执行整组。拆开已生成的窗口组后，如果从后面的编号执行队列，项目会报错并指出应从哪一段重新生成。该模式支持单次和双次采样，需要包含 `MiniMaxH3ContextWindows` 节点的 ComfyUI 版本。
 
+提示词下方的参数对整个窗口组生效。**动作接续**默认为 70%，设为 0% 时从第一步开始联合采样。**上下文重叠**默认为 39 帧，按 5、22、39、56… 帧调整。窗口较短时，ComfyUI 会限制实际重叠量。
+
 #### 2. 多轨项目：编码、采样与逐段循环
 
 将编辑器的 `TRACKS_INFO` 接入 `tracks_info`，再接入包含 H3 模型、CLIP、视频 VAE 和音频 VAE 的 `model_loader`。节点会根据任务顺序自动展开执行，不需要再手动搭建片段索引循环：
@@ -223,11 +225,26 @@ v1.3.0 新增多轨项目流水线，将时间线编排、逐段生成、上下�
 
 `easy multitrackProject` 负责管理 MiniMax H3 项目的逐段生成。编辑器中的尺寸是**一采尺寸**，双采样在此基础上放大后进行二采；项目文件保存在 `ComfyUI/output/easy_media/projects/<project_name>/`，包含片段媒体、项目记录以及用于续接的上下文潜空间。
 
+#### 本机 Tela 加载器
+
+在 Windows 或 Linux x86-64 的 NVIDIA 主机上，可直接连接 `easy telaLoader` → `easy telaLoraLoader`（可选，可串接多个）→ `easy multitrackProject` 的 `model_loader`。两个加载器都输出 FastUse 兼容的 `FAST_MODEL_LOADER`（Tela v1），无需安装 FastUse。
+
+1. 在引擎面板点 **下载**，点击目录旁的文件夹图标选择 ComfyUI 主机上的下载及安装目录，也可手动填写绝对路径（例如 `D:\AI\Tela` 或 `/opt/tela`），选择 CUDA 12.8 或 13.4 和下载源。可用 GitHub 直连或 gh-proxy.com（CN镜像），版本和 SHA-256 仍从 GitHub API 获取。只下载引擎，权重需单独准备。已有引擎可点击 Tela 旁的文件夹图标，在 **进程路径** 填写 ComfyUI 主机上的安装目录、bin 目录或可执行文件的绝对路径并保存。路径仅保存在主机配置中。也可在首次使用前设置环境变量 `EASY_MEDIA_TELA_EXECUTABLE` 为可执行文件绝对路径，或将 `tela` 加入 PATH。
+2. 选择 H3 扩散模型、文本编码器、视频 VAE 和音频 VAE。底模和 LoRA 请用 `models/diffusion_models/` 和 `models/loras/` 根目录下的 safetensors 文件。扩散模型仅在根目录有文件名同时包含 `minimax` 和 `h3` 的可选权重时提供 `auto`。优先级依次为 INT8、NVFP4（仅 CUDA 计算能力 12.0 或 12.1）、INT4/W4A4、其他匹配项，同级按文件名排序。文本编码器和两个 VAE 仅在检测到 [Tela 默认文件名](https://github.com/sfumato-ai/tela/blob/v0.5.26/docs/cli.md#L58-L67) 对应的本机权重时提供 `auto`。其他文件请手动选择，所选视频 VAE 同时用于编码和解码。两阶段采样默认共用主分支。Spark 默认为 `off`，选择 `on` 启用稀疏注意力，无需重启引擎。
+3. 点 **启动**，或直接运行项目自动启动。面板显示进程号、版本和可用显存。更换权重或更新引擎前先停止当前进程。清理显存会保留进程。LoRA 在每次渲染时生效，强度为 0 时 会跳过该项，无需重启。
+4. 独立配置 `easy-media` 默认使用 `127.0.0.1:8766`，保存在 `~/.config/tela/profiles.json`（可用 `TELA_PROFILES_FILE` 覆盖）。安装包和临时文件使用所填目录，引擎安装到该目录的版本子目录。安装成功后会记住目录，更新时可修改。更改目录不会移动或删除旧版本。
+
+**更新 Tela。** 下载中断、文件大小不符或 SHA-256 校验失败时，安装器会清理临时文件并依次尝试其余下载源。点击「停止下载」可取消本次安装。当前版本等于或高于最新正式版时，ComfyUI 会先请求确认。确认后重新下载最新正式版，保留原安装目录并切换到新目录。
+
+**通过 FastUse 加载底模。** 将 `easy telaLoader` 的第一个输出「Tela 服务配置」接到 `fast h3Loader` 的「开始加载」，再将 H3 的模型加载器直连多轨项目或先串接 LoRA。此时由 H3 选择单个底模，Tela Loader 提供文本编码器、双 VAE、Spark 和 Spectral 设置。直接运行多轨项目即可自动启动引擎，无需在面板手动启动。切换底模前请先停止引擎。引擎停止时，面板仍会显示可读取的本机版本。
+
+**Tela 实时预览**　从 ComfyUI 界面运行项目时，使用 [Tela v0.5.26](https://github.com/sfumato-ai/tela/releases/tag/v0.5.26) 或更高版本，项目节点会自动刷新单帧预览并显示当前采样步数。点击画面可暂停刷新，再次点击跳到最新画面，渲染会持续进行。Tela v0.5.23–0.5.25 仅显示任务进度。
+
 #### 编码与采样
 
 1. **读取任务并编码**：按当前任务读取提示词和媒体，根据任务模式构建文生、首尾帧、尾帧或多媒体参考条件，并创建音视频潜空间。存在锁定音频时，将音频编码并施加采样约束。
 2. **一采**：`sampling_mode = single` 和 `dual` 都按编辑器设定尺寸生成，不再根据 `upscale_by` 反推缩小一采尺寸。
-3. **放大与二采（仅 `dual`）**：将设定的宽、高分别乘以 `upscale_by`，再按 `round(尺寸 * upscale_by / 32) * 32` 就近对齐到 32 的倍数。把一采的视频潜空间放大到此尺寸，与音频潜空间重新组合后进行二采；尺寸变化时重新构建对应的参考条件。`upscale_by = 1.000` 时不做尺寸放大，但仍可进行二采。
+3. **放大与二采（仅 `dual`）**：将设定的宽、高分别乘以 `upscale_by`，再按 `round(尺寸 * upscale_by / 32) * 32` 就近对齐到 32 的倍数。把一采的视频潜空间放大到此尺寸，与音频潜空间重新组合后进行二采；二采复用参考编码，尺寸变化时重新构建与画布尺寸相关的关键帧条件。`upscale_by = 1.000` 时不做尺寸放大，但仍可进行二采。
 4. **解码与保存**：解码视频和音频；上下文片段会同步裁掉开头重复的引导部分及末尾用于时间网格对齐的多余帧，再保存当前片段。
 5. **继续下一段**：保存上下文与项目记录后，自动处理后续任务。分镜模式重新开始一个镜头，上下文模式继承前一段；最终输出 `PROJECT_NAME` 供合并节点读取。
 
@@ -236,13 +253,18 @@ v1.3.0 新增多轨项目流水线，将时间线编排、逐段生成、上下�
 | `model_loader` | 一采 H3 模型与共用的 CLIP、视频 VAE、音频 VAE；视频项目也需要音频 VAE |
 | `model_loader_2nd` | 可选的二采 H3 模型；不接时复用一采模型，接入后也仍使用一采加载器的编码器和 VAE |
 | `sampling_plan` | 内置 `ultra_light`、`light`、`medium`、`high` 等预设，根据 Turbo / 非 Turbo 模型选择采样器和 sigmas；也可用 `custom` 自定义 |
-| `sampling_mode` | 可选 `single`、`dual` 或 `selflift`；SelfLift 会展开 `transition_ratio`、`lowres_scale` 和 `highres_tiling`。普通片段关闭像素/VAE 修正，上下文续接自动使用内部保守预设；同时分别保存低、高分辨率上下文 |
+| `ref2va_mode` | 默认 `auto` 仅在当前片段包含参考视频且 `codecopsd-codec` 可用时启用 CodecOPSD，否则使用原生 H3。`native` 固定使用原生 H3。`custom` 可分别设置以下三项。 |
+| `enable_codecopsd` | 调整参考素材尺寸并剪枝 Token。需要 `codecopsd-codec` 和支持 libx264 的 FFmpeg，无需安装上游节点包。加速去噪需另接 CodecOPSD LoRA。 |
+| `vlm_bf16` | 在支持的设备上用 BF16 运行 Qwen3-VL，原生 H3 也可用。VAE 精度不变。 |
+| `disable_ref_cache` | 每次重新编码参考素材，保留素材加载缓存。 |
+| `sampling_mode` | 可选 `single`、`dual`、`selflift` 或 `passthrough`。SelfLift 展开 `transition_ratio` 和 `lowres_scale`，分别保存低、高分辨率上下文。直通模式直接使用时间线视频，跳过采样。 |
+| `enabled_tiling` | 双采和 SelfLift 的高分辨率阶段共用分块设置。默认 `false`，选择 `true` 后可将 `tile_count` 设为 2 到 8。 |
 | `sampler` / `sigmas` | 成对接入以覆盖一采采样设置；二采对应 `sampler_2nd` / `sigmas_2nd`，也需成对接入。`custom` 需要为实际运行的每个采样阶段提供这两个输入 |
-| `upscale_by` | 相对于编辑器尺寸的二采放大倍率；默认 `1.250`，三位小数，步长 `0.001` |
+| `upscale_by` | 相对于编辑器尺寸的二采放大倍率；默认 `1.400`，三位小数，步长 `0.001` |
 | `disable_2nd_noise` | 控制是否禁用二采新增噪声，不代表跳过二采 |
 | `1st_pass_only` | 在 `dual` 下只执行所选范围中**第一段的一采**并保存检查点；下次关闭此项，可从该段已有检查点继续二采 |
 
-对齐使用 Python `round`，与 [H3 潜空间放大节点](https://github.com/LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler/blob/main/nodes/minimax_h3_latent_upscaler_3d.py) 一致，并非固定向上对齐；恰好居中时取偶数。例如 `1344 × 768`、倍率 `1.250`，相乘后为 `1680 × 960`，二采对齐尺寸为 **`1664 × 960`**。两条放大路径采用相同尺寸，项目记录与合并导出也保留实际输出尺寸。单采样和仅一采预览保持编辑器尺寸；纯音频项目（`32 × 32`）不放大。旧工作流保留已保存的倍率，不会自动改成新默认值。
+对齐使用 Python `round`，与 [H3 潜空间放大节点](https://github.com/LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler/blob/main/nodes/minimax_h3_latent_upscaler_3d.py) 一致，并非固定向上对齐；恰好居中时取偶数。例如 `1344 × 768`、倍率 `1.400`，相乘后为 `1881.6 × 1075.2`，二采对齐尺寸为 **`1888 × 1088`**。两条放大路径采用相同尺寸，项目记录与合并导出也保留实际输出尺寸。单采样和仅一采预览保持编辑器尺寸；纯音频项目（`32 × 32`）不放大。旧工作流保留已保存的倍率，不会自动改成新默认值。
 
 采样预设可参考仓库中的 [h3_sample.json.example](./presets/h3_sample.json.example)，复制为 `presets/h3_sample.json` 后修改。**当前内置双采样预设采用独立的一采、二采sigmas**；不应再将 `light` 一概理解成“拆分 sigmas、未完成一采”。如自定义预设使用 `split_step`，才会将同一sigmas拆到两个阶段。已有自定义文件会优先生效，升级后应检查自己的配置。
 
@@ -294,11 +316,13 @@ v1.3.0 新增多轨项目流水线，将时间线编排、逐段生成、上下�
 
 **自动应用：** `MultiTrack Task Output` 使用默认的 MiniMax 参考模式系统提示词构建提示词时，会自动追加这些规则：片段不是第一段且使用 `context` 时追加“进入”规则，下一段使用 `context` 时追加“收尾”规则。规则只会通过 `api` 和 `llm` 两种提示词格式送达改写用的 LLM，`default` 与 `promptRelay` 不输出系统提示词。自定义系统提示词、基础 T2VA / I2VA / FL2VA / L2VA 提示词、编辑模式和 `context_drift`（含旧值 `context_swap`）均不受影响。
 
-**时间戳：** Easy Media 不会平移提示词时间戳。它们对应的是生成出的片段，其起点比保存的片段早 0.92 秒，因此 `[Shot 2] At 00:03.000` 预计出现在保存文件的约 2.1 秒处。超出所需长度生成的多余帧会被丢弃。
+**时间戳**从保存片段的起点填写。例如 `[Shot 2] At 00:03.000` 指保存片段的第 3 秒。MultiTrack 在编码提示词前会给中英文镜头时间和结构化的中文对白时间范围补上上下文前缀，通常为 22 帧（24 fps 下约 0.917 秒）。把台词写在对应的镜头里，实际开口时间仍会随 H3 生成结果而变化。
 
 > **注意：** 这些是保守的默认规则，依据是锁定尾部的工作方式以及第三方的实践报告，主要参考 [ComfyUI-H3-Motion-Context](https://github.com/NikoDemon80/ComfyUI-H3-Motion-Context) 的串联提示词说明（先保持再变化）。本项目尚未做基准测试，请结合自己的渲染结果调整 `00:02.000` 的阈值和措辞。
 
 #### 指定范围、重生成与版本保留
+
+调整 Dual 放大时，仅重新运行同一片段，并使用相同的一阶段设置与种子。临时目录只保留最近一次 Dual 一阶段检查点。当前片段保存后，ComfyUI 可以释放完整的一阶段采样张量。
 
 | 设置 | 行为 |
 |------|------|
@@ -363,6 +387,15 @@ v1.3.0 新增多轨项目流水线，将时间线编排、逐段生成、上下�
 > 已整合 SaveVideoRGBA 节点包的视频保存节点，并进行了功能完善。支持视频导出，可自定义输出路径、文件名前缀、帧率等参数。
 
 
+### 360° 环绕帧
+
+在 `EasyUse/Video` 下选择节点。输出为按时间排列的 `IMAGE` 批次，默认 1920×1080、30 fps、10 秒，共 300 帧，约占 6.95 GiB 内存。可先对图像批次做后处理，再将图像和帧率接到官方「创建视频」节点，最后连接「保存视频」。旧工作流需重新连接原有的 VIDEO 输出。街景帧不含底部界面。
+
+- **全景图转 360° 环绕帧** 接收一张 2:1 图片。默认使用柱面投影。球形全景照片请选择「等距柱状」。柱面图的垂直覆盖有限，超出范围时请减小俯仰角或视场角。
+- **Google 街景转 360° 环绕帧** 在地图上方输入地名或地址，按 Enter 搜索并选择结果。也可输入 `纬度,经度` 或完整街景链接，不支持分享短链。在 MapLibre 地图上拖动平移，使用滚轮或 + / − 缩放。使用 OpenFreeMap 提供的 OpenStreetMap 矢量底图，无需 API Key。地名跟随 ComfyUI 语言设置，优先匹配简体或繁体中文，缺少译名时显示当地名称。Photon 搜索结果的语言可能与地图不同。单击地图更新坐标，双击进入该位置的街景，或点击「进入街景」预览中心点，再点「返回地图」重新选点。
+  - 地名和地址搜索使用 [Photon](https://github.com/komoot/photon) 和 [OpenStreetMap](https://www.openstreetmap.org/copyright) 数据。坐标直接定位。街景内拖动和移动仅用于预览，导出位置以节点保存的坐标或链接为准。从链接中的朝向开始顺时针旋转，缺省朝向为正北。俯仰角固定为 0°，水平视场角为 90°。默认搜索半径 50 米。街景采集要求分辨率至少为 640×360，总帧数至少为 12 帧。
+  - 无需 API 密钥。在 ComfyUI 所用的 Python 环境中运行 `python -m pip install playwright` 和 `python -m playwright install chromium`。执行工作流时，服务端在独立的 Chromium 中打开街景并逐帧录制。请确保所选位置有完整街景覆盖，并获得视频导出授权。网络速度、同意弹窗和页面改版可能影响录制。
+
 ## 开发测试
 
 1. 在 ComfyUI-Easy-Media 目录下创建一个 `config.yaml` 文件，添加以下内容，表示使用前端开发环境：
@@ -414,7 +447,7 @@ bun run build:release
     <tr>
       <td rowspan="7">🎬 MiniMax H3</td>
       <td>easy minimaxH3ToVideo</td>
-      <td>构建 MiniMax H3 文生视频、参考生视频或首尾帧生视频的条件与潜空间输入</td>
+      <td>构建 MiniMax H3 文生视频、参考生视频或首尾帧生视频的条件与潜空间输入<br>与 MultiTrack Project 共用 <a href="#编码与采样">Ref2VA 设置</a>。</td>
     </tr>
     <tr>
       <td>easy MiniMaxH3ReferenceToVideoBridge</td>
@@ -512,7 +545,15 @@ bun run build:release
       <td>将图像列表或批次拆分为多个单图像输出</td>
     </tr>
     <tr>
-      <td rowspan="4">🎬 视频操作 Video Operations</td>
+      <td rowspan="6">🎬 视频操作 Video Operations</td>
+      <td>easy panoramaToVideo</td>
+      <td>将 2:1 全景图转换为环绕帧</td>
+    </tr>
+    <tr>
+      <td>easy streetViewToVideo</td>
+      <td>按选定街景位置生成环绕帧</td>
+    </tr>
+    <tr>
       <td>easy saveVideo</td>
       <td>将图片和可选音频保存为视频文件</td>
     </tr>
@@ -566,6 +607,7 @@ bun run build:release
 - [Whisper](https://github.com/openai/whisper)
 - [VoxCPM2](https://github.com/OpenBMB/VoxCPM)
 - [Bernini S2V](https://huggingface.co/rzgar/Bernini-R-S2V)
+- [Kiteretsu77/CodecOPSD](https://github.com/Kiteretsu77/CodecOPSD) — [MiniMax H3 Ref2VA](https://github.com/Kiteretsu77/CodecOPSD/blob/main/comfyui/README_H3_Ref2VA.md) 参考素材尺寸调整与 Token 剪枝
 - [H3 Motion Context](https://github.com/NikoDemon80/ComfyUI-H3-Motion-Context)
 - [Drift Control for H3 motion context](https://github.com/ethanfel/ComfyUI-MiniMaxH3-Context-Loop)
 - [MiniMax H3 Latent Upscaler](https://github.com/LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler)

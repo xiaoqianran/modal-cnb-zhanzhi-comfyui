@@ -18,7 +18,11 @@ ENTRY_FIELDS = {"id", "asset_id", "position_mode", "position", "visual_noise_aug
 
 
 def _number(value, label):
-    if type(value) not in (int, float) or not math.isfinite(value):
+    try:
+        finite = type(value) in (int, float) and math.isfinite(value)
+    except OverflowError:  # JSON integers can exceed the float range of frame math.
+        finite = False
+    if not finite:
         raise ValueError(f"{label} 必须是有限数字")
     return value
 
@@ -68,8 +72,16 @@ def shot_clock(shot, assets=None):
             duration = max(item["end"] for item in events)
         elif shot["sound"] == "record" and shot.get("audio"):
             duration = shot["end"] - shot["start"]
+            # Subtracting two independently rounded timestamps (e.g.
+            # 0.547 - 0.172) may add a phantom frame. Compensate only
+            # within the endpoint precision, never for a real subframe.
+            ticks = round(_number(duration * FPS, "录音选区帧数"))
+            uncertainty = math.ulp(1.) * shot["end"]
+            if shot["start"] > 0 and ticks > 0 and abs(duration - ticks / FPS) <= uncertainty:
+                duration = ticks / FPS
     _number(duration, "镜头时长")
-    if duration <= 0 or not math.isfinite(duration * FPS):
+    _number(duration * FPS, "镜头帧数")
+    if duration <= 0:
         raise ValueError("镜头时长必须大于0且形成有限帧数")
     visible = math.ceil(duration * FPS)
     requested = max(5, visible)
@@ -107,6 +119,12 @@ def resolve_keyframes(shot, assets, *, clock=None):
         frame = resolve_position(item["position_mode"], item["position"], count, label=label)
         if basis == "visible_delivery":
             frame += clock["delivery_start_frame"]
+        # Generated-canvas positions can land on a trimmed endpoint even
+        # though both positions are strictly inside the padded frame grid.
+        if shot.get("mode") in ("first", "ends") and shot.get("first") and frame == clock["delivery_start_frame"]:
+            raise ValueError(f"{label}与首帧都定位到帧{frame}，请调整位置")
+        if shot.get("mode") == "ends" and shot.get("last") and frame == clock["delivery_end_frame"] - 1:
+            raise ValueError(f"{label}与尾帧都定位到帧{frame}，请调整位置")
         if frame in used:
             raise ValueError(f"{label}与第{used[frame]}项都定位到帧{frame}，请明确调整而非覆盖")
         used[frame] = number

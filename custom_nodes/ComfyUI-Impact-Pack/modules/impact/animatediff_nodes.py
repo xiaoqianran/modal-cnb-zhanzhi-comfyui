@@ -3,8 +3,8 @@ import impact.core as core
 from impact.core import SEG
 from impact.segs_nodes import SEGSPaste
 import comfy
+from impact import hooks
 from impact import utils
-import torch
 import nodes
 import logging
 
@@ -52,7 +52,7 @@ class SEGSDetailerForAnimateDiff:
 
     @staticmethod
     def do_detail(image_frames, segs, guide_size, guide_size_for, max_size, seed, steps, cfg, sampler_name, scheduler,
-                  denoise, basic_pipe, refiner_ratio=None, refiner_basic_pipe_opt=None, noise_mask_feather=0, scheduler_func_opt=None):
+                  denoise, basic_pipe, refiner_ratio=None, refiner_basic_pipe_opt=None, noise_mask_feather=0, scheduler_func_opt=None, detailer_hook=None):
 
         model, clip, vae, positive, negative = basic_pipe
         if refiner_basic_pipe_opt is None:
@@ -68,23 +68,19 @@ class SEGSDetailerForAnimateDiff:
         if not (isinstance(model, str) and model == "DUMMY") and noise_mask_feather > 0 and 'denoise_mask_function' not in model.model_options:
             model = utils.apply_differential_diffusion(model)
 
-        for seg in segs[1]:
-            cropped_image_frames = None
+        sampler_hook = hooks.CustomSamplerDetailerHookProvider(detailer_hook.get_custom_sampler()) if detailer_hook is not None else None
 
-            for image in image_frames:
-                image = image.unsqueeze(0)
-                cropped_image = seg.cropped_image if seg.cropped_image is not None else utils.crop_tensor4(image, seg.crop_region)
-                cropped_image = utils.to_tensor(cropped_image)
-                if cropped_image_frames is None:
-                    cropped_image_frames = cropped_image
-                else:
-                    cropped_image_frames = torch.concat((cropped_image_frames, cropped_image), dim=0)
+        for seg in segs[1]:
+            if seg.cropped_image is not None and len(seg.cropped_image) == len(image_frames):
+                cropped_image_frames = utils.to_tensor(seg.cropped_image)
+            else:
+                cropped_image_frames = utils.crop_tensor4(image_frames, seg.crop_region)
 
             cropped_image_frames = cropped_image_frames.cpu().numpy()
 
             cropped_positive = [
                 [condition, {
-                    k: core.crop_condition_mask(v, cropped_image_frames, seg.crop_region) if k == "mask" else v
+                    k: core.crop_condition_mask(v, image_frames, seg.crop_region) if k == "mask" else v
                     for k, v in details.items()
                 }]
                 for condition, details in positive
@@ -92,7 +88,7 @@ class SEGSDetailerForAnimateDiff:
 
             cropped_negative = [
                 [condition, {
-                    k: core.crop_condition_mask(v, cropped_image_frames, seg.crop_region) if k == "mask" else v
+                    k: core.crop_condition_mask(v, image_frames, seg.crop_region) if k == "mask" else v
                     for k, v in details.items()
                 }]
                 for condition, details in negative
@@ -101,7 +97,7 @@ class SEGSDetailerForAnimateDiff:
             if not (isinstance(model, str) and model == "DUMMY"):
                 enhanced_image_tensor, cnet_images = core.enhance_detail_for_animatediff(cropped_image_frames, model, clip, vae, guide_size, guide_size_for, max_size,
                                                                                          seg.bbox, seed, steps, cfg, sampler_name, scheduler,
-                                                                                         cropped_positive, cropped_negative, denoise, seg.cropped_mask,
+                                                                                         cropped_positive, cropped_negative, denoise, seg.cropped_mask, detailer_hook=sampler_hook,
                                                                                          refiner_ratio=refiner_ratio, refiner_model=refiner_model,
                                                                                          refiner_clip=refiner_clip, refiner_positive=refiner_positive,
                                                                                          refiner_negative=refiner_negative, control_net_wrapper=seg.control_net_wrapper,
@@ -118,7 +114,7 @@ class SEGSDetailerForAnimateDiff:
             else:
                 new_cropped_image = enhanced_image_tensor.cpu().numpy()
 
-            new_seg = SEG(new_cropped_image, seg.cropped_mask, seg.confidence, seg.crop_region, seg.bbox, seg.label, None)
+            new_seg = SEG(new_cropped_image, seg.cropped_mask, seg.confidence, seg.crop_region, seg.bbox, seg.label, seg.control_net_wrapper)
             new_segs.append(new_seg)
 
         return (segs[0], new_segs), cnet_image_list
@@ -156,7 +152,7 @@ class DetailerForEachPipeForAnimateDiff:
                       "refiner_ratio": ("FLOAT", {"default": 0.2, "min": 0.0, "max": 1.0}),
                       },
                 "optional": {
-                      "detailer_hook": ("DETAILER_HOOK",),
+                      "detailer_hook": ("DETAILER_HOOK", {"tooltip": "The sampler of the hook, such as the one of CustomSamplerDetailerHookProvider, is used in place of sampler_name. PreviewDetailerHookProvider shows the first frame after each region. The other effects of a hook are not applied here."}),
                       "refiner_basic_pipe_opt": ("BASIC_PIPE",),
                       "noise_mask_feather": ("INT", {"default": 20, "min": 0, "max": 1024, "step": 1}),
                       "scheduler_func_opt": ("SCHEDULER_FUNC",),
@@ -183,7 +179,8 @@ class DetailerForEachPipeForAnimateDiff:
         for sub_seg in segs[1]:
             single_seg = segs[0], [sub_seg]
             enhanced_seg, cnet_images = SEGSDetailerForAnimateDiff().do_detail(image_frames, single_seg, guide_size, guide_size_for, max_size, seed, steps, cfg, sampler_name, scheduler,
-                                                                               denoise, basic_pipe, refiner_ratio, refiner_basic_pipe_opt, noise_mask_feather, scheduler_func_opt=scheduler_func_opt)
+                                                                               denoise, basic_pipe, refiner_ratio, refiner_basic_pipe_opt, noise_mask_feather, scheduler_func_opt=scheduler_func_opt,
+                                                                               detailer_hook=detailer_hook)
 
             image_frames = SEGSPaste.doit(image_frames, enhanced_seg, feather, alpha=255)[0]
 

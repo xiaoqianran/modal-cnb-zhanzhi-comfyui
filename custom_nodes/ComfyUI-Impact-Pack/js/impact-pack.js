@@ -120,10 +120,40 @@ export function is_wildcard_label(value) {
 	       value === "Select Wildcard 🟢 Full Cache";
 }
 
-Promise.all([load_wildcards(), load_wildcard_status()]);
+const wildcard_widgets = new WeakMap();
+let shown_wildcards;
+
+async function refresh_wildcards() {
+	await Promise.all([load_wildcards(), load_wildcard_status()]);
+	const now = [get_wildcard_label(), ...wildcards_list].join();
+	if (now === shown_wildcards) return;
+	shown_wildcards = now;
+	if (!app.canvas) return;
+
+	for (const node of nodes_with_those_in_subgraphs(app.graph)) {
+		const widget = wildcard_widgets.get(node);
+		// Nodes 2.0 draws a copy of the options, which stays the same when only the results of the getters change.
+		if (widget)
+			widget.options = Object.defineProperties({}, Object.getOwnPropertyDescriptors(widget.options));
+	}
+	app.canvas.setDirty(true);
+}
+
+refresh_wildcards();
 
 export function get_wildcards_list() {
 	return wildcards_list;
+}
+
+// Since frontend 1.61.3 a list of Nodes 2.0 opens as folders, but only for values that look like file paths.
+const is_folder_list = () => LiteGraph.vueNodesMode && !isBeforeFrontendVersion('1.61.3');
+
+function wildcard_to_path(wildcard) {
+	return wildcard.replace(/^__(.+)__$/, '$1.txt');
+}
+
+function path_to_wildcard(path) {
+	return path.replace(/^(.+)\.txt$/, '__$1__');
 }
 
 export { load_wildcard_status };
@@ -317,6 +347,16 @@ function valueSendHandler(event) {
 
 const impactProgressBadge = new ImpactProgressBadge();
 
+function fit_select(select, linked) {
+	const linked_count = linked.filter(Boolean).length;
+	if(!linked_count)
+		return;
+	const linked_before = linked.slice(0, select.value - 1).filter(Boolean).length;
+	const names_linked = linked[select.value - 1];
+	select.value = names_linked ? linked_before + 1 : Math.max(linked_before, 1);
+	select.options.max = linked_count;
+}
+
 api.addEventListener("stop-iteration", () => {
 	// Run (Instant) repeats while the queue mode is 'instant-running'; Run (On Change) has no idle state.
 	const queue = app.extensionManager.queueSettings;
@@ -334,11 +374,8 @@ api.addEventListener("latent-send", latentSendHandler);
 api.addEventListener("executed", progressExecuteHandler);
 
 api.addEventListener("executed", async (event) => {
-	if (wildcard_status.on_demand_mode) {
-		await load_wildcard_status();
-		await load_wildcards();
-		app.canvas.setDirty(true);
-	}
+	if (wildcard_status.on_demand_mode)
+		await refresh_wildcards();
 });
 
 app.registerExtension({
@@ -357,7 +394,7 @@ app.registerExtension({
 			label: 'Impact: Refresh Wildcard',
 			function: async () => {
 				await api.fetchApi('/impact/wildcards/refresh');
-				await Promise.all([load_wildcards(), load_wildcard_status()]);
+				await refresh_wildcards();
 				app.extensionManager.toast.add({
 					severity: 'info',
 					summary: 'Refreshed!',
@@ -543,13 +580,13 @@ app.registerExtension({
 					return;
 				}
 
-				if (!connected && this.outputs.length > 1) {
-					const stackTrace = new Error().stack;
+				if(stackTrace.includes('loadGraphData') || app.configuringGraph)
+					return;
 
+				if (!connected && this.outputs.length > 1) {
 					if(
 						!stackTrace.includes('LGraphNode.prototype.connect') &&
-						!stackTrace.includes('LGraphNode.connect') &&
-						!stackTrace.includes('loadGraphData') && !app.configuringGraph) {
+						!stackTrace.includes('LGraphNode.connect')) {
 							if(this.outputs[link_info.origin_slot].links.length == 0) {
 								this.removeOutput(link_info.origin_slot);
 							}
@@ -579,6 +616,25 @@ app.registerExtension({
 					if(this.widgets[0].options.max > 0 && this.widgets[0].value == 0)
 						this.widgets[0].value = 1;
 				}
+			}
+
+			const onAfterGraphConfigured = nodeType.prototype.onAfterGraphConfigured;
+			nodeType.prototype.onAfterGraphConfigured = function () {
+				onAfterGraphConfigured?.apply(this, arguments);
+
+				const outputs = [...this.outputs];
+				const linked = outputs.map(output => !!output.links?.length);
+				fit_select(this.widgets[0], linked);
+
+				const spare = outputs[linked.lastIndexOf(true) + 1];
+				outputs.forEach((output, i) => {
+					if(!linked[i] && output !== spare)
+						this.removeOutput(this.outputs.indexOf(output));
+				});
+
+				this.outputs.forEach((output, i) => output.name = `output${i + 1}`);
+				if(!spare)
+					this.addOutput(`output${this.outputs.length + 1}`, this.outputs[0].type);
 			}
 		}
 
@@ -630,6 +686,25 @@ app.registerExtension({
 				input_name = "input";
 			}
 
+			// A label is the setting's own while it is what the setting writes for the node linked to the input.
+			const auto_label = (input, origin) => origin?.title && `${input.name.slice(input_name.length)} - ${origin.title}`;
+
+			const number_inputs = (node, name_inputs, just_linked) => {
+				let slot_i = 1;
+				for (let i = 0; i < node.inputs.length; i++) {
+					let input_i = node.inputs[i];
+					if(input_i.name != 'select'&& input_i.name != 'sel_mode') {
+						const origin = name_inputs && node.getInputNode(i);
+						const named = origin && (input_i.label == auto_label(input_i, origin) || input_i === just_linked && !input_i.label);
+						input_i.name = `${input_name}${slot_i}`
+						if(named)
+							input_i.label = auto_label(input_i, origin);
+						slot_i++;
+					}
+				}
+				return slot_i;
+			};
+
 			const onConnectionsChange = nodeType.prototype.onConnectionsChange;
 			nodeType.prototype.onConnectionsChange = function (type, index, connected, link_info) {
 				const stackTrace = new Error().stack;
@@ -638,13 +713,8 @@ app.registerExtension({
 					return;
 				}
 
-				if(stackTrace.includes('loadGraphData') || app.configuringGraph) {
-					if(this.widgets?.[0]) {
-						this.widgets[0].options.max = this.inputs.length-3;
-						this.widgets[0].value = Math.min(this.widgets[0].value, this.widgets[0].options.max);
-					}
+				if(stackTrace.includes('loadGraphData') || app.configuringGraph)
 					return;
-				}
 
 				if(stackTrace.includes('pasteFromClipboard')) {
 					if(this.widgets?.[0]) {
@@ -715,9 +785,6 @@ app.registerExtension({
 					name_inputs = app.extensionManager.setting.get('Impact.Switch.NameInputs');
 				}
 
-				// A label is the setting's own while it is what the setting writes for the node linked to the input.
-				const auto_label = (input, origin) => origin?.title && `${input.name.slice(input_name.length)} - ${origin.title}`;
-
 				if(name_inputs && !connected && this.inputs[index].label == auto_label(this.inputs[index], this.graph.getNodeById(link_info.origin_id)))
 					this.inputs[index].label = undefined;
 
@@ -731,18 +798,7 @@ app.registerExtension({
 					}
 				}
 
-				let slot_i = 1;
-				for (let i = 0; i < this.inputs.length; i++) {
-					let input_i = this.inputs[i];
-					if(input_i.name != 'select'&& input_i.name != 'sel_mode') {
-						const origin = name_inputs && this.getInputNode(i);
-						const named = origin && (input_i.label == auto_label(input_i, origin) || connected && i == index && !input_i.label);
-						input_i.name = `${input_name}${slot_i}`
-						if(named)
-							input_i.label = auto_label(input_i, origin);
-						slot_i++;
-					}
-				}
+				const slot_i = number_inputs(this, name_inputs, connected && this.inputs[index]);
 
 				if(connected) {
 					this.addInput(`${input_name}${slot_i}`, this.outputs[0].type);
@@ -761,38 +817,19 @@ app.registerExtension({
 				nodeType.prototype.onAfterGraphConfigured = function () {
 					onAfterGraphConfigured?.apply(this, arguments);
 
-					requestAnimationFrame(() => {
-						if(!this.graph)
-							return;
+					const dynamic_inputs = this.inputs.filter(input_i => input_i.name != 'select' && input_i.name != 'sel_mode');
+					const linked = dynamic_inputs.map(input_i => input_i.link != null);
+					fit_select(this.widgets[0], linked);
 
-						const dynamic_inputs = this.inputs.filter(input_i => input_i.name != 'select' && input_i.name != 'sel_mode');
-						let last_used = -1;
-						for(let i = 0; i < dynamic_inputs.length; i++) {
-							if(dynamic_inputs[i].link != null)
-								last_used = i;
-						}
-
-						const select_value = Number(this.widgets?.[0]?.value) || 1;
-						const keep = Math.max(last_used + 2, select_value + 1);
-						for(let i = dynamic_inputs.length - 1; i >= keep; i--) {
-							this.removeInput(this.inputs.indexOf(dynamic_inputs[i]));
-						}
-
-						if(last_used == dynamic_inputs.length - 1)
-							this.addInput(`${input_name}${last_used + 2}`, this.outputs[0].type);
-
-						let slot_i = 1;
-						for(let i = 0; i < this.inputs.length; i++) {
-							let input_i = this.inputs[i];
-							if(input_i.name != 'select' && input_i.name != 'sel_mode')
-								input_i.name = `${input_name}${slot_i++}`;
-						}
-
-						if(this.widgets?.[0]) {
-							const dynamic_count = this.inputs.filter(input_i => input_i.name != 'select' && input_i.name != 'sel_mode').length;
-							this.widgets[0].options.max = Math.max(1, dynamic_count - 1, this.widgets[0].value);
-						}
+					const spare = dynamic_inputs[linked.lastIndexOf(true) + 1];
+					dynamic_inputs.forEach((input_i, i) => {
+						if(!linked[i] && input_i !== spare)
+							this.removeInput(this.inputs.indexOf(input_i));
 					});
+
+					const slot_i = number_inputs(this, app.extensionManager.setting.get('Impact.Switch.NameInputs'));
+					if(!spare)
+						this.addInput(`${input_name}${slot_i}`, this.outputs[0].type);
 				}
 			}
 		}
@@ -948,18 +985,29 @@ app.registerExtension({
 
 						node.widgets[tbox_id].value += node._wildcard_value;
 
-						if (wildcard_status.on_demand_mode) {
-							await load_wildcard_status();
-							await load_wildcards();
-							app.canvas.setDirty(true);
-						}
+						if (wildcard_status.on_demand_mode)
+							await refresh_wildcards();
 					}
 			}
+
+			// Nodes 2.0 shows the value kept by the widget class instead of the label from the getter below.
+			const wildcard_widget = node.widgets[combo_id+1];
+			wildcard_widgets.set(node, wildcard_widget);
+			const show_wildcard_placeholder = () => Reflect.set(Object.getPrototypeOf(wildcard_widget), "value", "", wildcard_widget);
+
+			Object.defineProperty(wildcard_widget.options, "placeholder", { get: get_wildcard_label, enumerable: true });
+
+			const onAdded = node.onAdded;
+			node.onAdded = function () {
+				onAdded?.apply(this, arguments);
+				show_wildcard_placeholder();
+			};
 
 			Object.defineProperty(node.widgets[combo_id+1], "value", {
 				set: (value) => {
 				if (!is_wildcard_label(value))
-					node._wildcard_value = value;
+					node._wildcard_value = path_to_wildcard(value);
+				show_wildcard_placeholder();
 				},
 				get: () => { return get_wildcard_label(); }
 			});
@@ -967,7 +1015,7 @@ app.registerExtension({
 			Object.defineProperty(node.widgets[combo_id+1].options, "values", {
 				set: (x) => {},
 				get: () => {
-					return wildcards_list;
+					return is_folder_list() ? wildcards_list.map(wildcard_to_path) : wildcards_list;
 				}
 			});
 

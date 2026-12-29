@@ -4148,6 +4148,32 @@
       }
     }
   },
+  "pipe_pack": {
+    "display_name": "pipe_打包",
+    "inputs": {
+      "PipeAny": {
+        "name": "PipeAny"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "PipeAny"
+      }
+    }
+  },
+  "pipe_unpack": {
+    "display_name": "pipe_解包",
+    "inputs": {
+      "PipeAny": {
+        "name": "PipeAny"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "PipeAny"
+      }
+    }
+  },
   "unpack_box2": {
     "display_name": "unpack_边界框解包",
     "inputs": {
@@ -11309,6 +11335,15 @@
 },
 
   
+"flow_team_control": {
+    "display_name": "flow_组控制器",
+    "inputs": {
+        "group_names": {
+            "name": "组名称"
+        }
+    }
+},
+
 "flow_ChangeDetector": {
     "display_name": "flow_变化检测器",
     "inputs": {
@@ -12347,6 +12382,38 @@
 },
 
 
+"Image_detail_recover": {
+    "display_name": "Image_细节恢复",
+    "inputs": {
+      "image_original": {
+        "name": "原始图像"
+      },
+      "image_edited": {
+        "name": "编辑图像"
+      },
+      "threshold": {
+        "name": "阈值"
+      },
+      "expand": {
+        "name": "扩张"
+      },
+      "feather": {
+        "name": "羽化"
+      },
+      "mask": {
+        "name": "遮罩"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "图像"
+      },
+      "1": {
+        "name": "遮罩"
+      }
+    }
+  },
+
 "AD_MinMax_Ref2_sample": {
     "display_name": "AD_MinMax_Ref2采样",
     "inputs": {
@@ -12513,7 +12580,9 @@
 "text_Prompt_library": {
     "display_name": "text_提示词库",
    "inputs": {
-      "text_type": {"name": "类型" },
+      "general_type": {"name": "通用类型" },
+      "general_text": {"name": "通用提示词" },
+      "special_type": {"name": "专用类型" },
       "template": {"name": "模板" }},    
     "outputs": { "0": { "name": "提示词"} } 
    },

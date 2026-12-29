@@ -8,9 +8,10 @@ import folder_paths
 import node_helpers
 import torch
 from PIL import Image
+from comfy.ldm.ace.music_flash_decoder import AceMusicFlashDecoder
 from comfy.patcher_extension import WrappersMP
 from comfy_extras.nodes_audio import vae_decode_audio
-from comfy_extras.nodes_custom_sampler import BasicScheduler, CFGGuider, KSamplerSelect, RandomNoise, SamplerCustomAdvanced
+from comfy_extras.nodes_custom_sampler import BasicGuider, BasicScheduler, KSamplerSelect, RandomNoise, SamplerCustomAdvanced
 from comfy_extras.nodes_lt import LTXVConcatAVLatent, LTXVSeparateAVLatent
 from nodes import (
     CheckpointLoaderSimple, CLIPLoader, CLIPTextEncode, DualCLIPLoader,
@@ -50,6 +51,13 @@ def _uc_conditioning_is_empty(conditioning):
         if not torch.is_tensor(value) or value.numel() > 0:
             return False
     return True
+
+
+def _uc_empty_audio_latent(conditioning, batch_size):
+    audio_codes = conditioning[0][1].get("audio_codes") if conditioning else None
+    if audio_codes is None:
+        raise ValueError("UC_ksampler needs ACE Music Flash conditioning with audio_codes to create the fallback audio latent")
+    return {"samples": torch.zeros((batch_size, 128, audio_codes.shape[-1]), dtype=torch.float32), "type": "audio", "sample_rate": 48000}
 
 
 def _uc_crop_spatial(value, axis, start, end):
@@ -406,14 +414,17 @@ class UC_ksampler:
                 batch_size = 1
                 width = 1024
                 height = 1024
-            if ratio_selected not in ("None", "customer_WxH", self.custom_ratio):
-                width = self.ratio_dict[ratio_selected]["width"]
-                height = self.ratio_dict[ratio_selected]["height"]
-            width = max(int(width / 8) * 8, 64)
-            height = max(int(height / 8) * 8, 64)
-            black_tensor = pil2tensor(Image.new("RGB", (width, height), color=(0, 0, 0)))
-            latent = VAEEncode().encode(vae, black_tensor)[0]
-            latent["samples"] = comfy.utils.repeat_to_batch_size(latent["samples"], batch_size)
+            if isinstance(vae.first_stage_model, AceMusicFlashDecoder):
+                latent = _uc_empty_audio_latent(positive, batch_size)
+            else:
+                if ratio_selected not in ("None", "customer_WxH", self.custom_ratio):
+                    width = self.ratio_dict[ratio_selected]["width"]
+                    height = self.ratio_dict[ratio_selected]["height"]
+                width = max(int(width / 8) * 8, 64)
+                height = max(int(height / 8) * 8, 64)
+                black_tensor = pil2tensor(Image.new("RGB", (width, height), color=(0, 0, 0)))
+                latent = VAEEncode().encode(vae, black_tensor)[0]
+                latent["samples"] = comfy.utils.repeat_to_batch_size(latent["samples"], batch_size)
 
         if latent_mask is None:
             latent_mask = context.get("mask")
@@ -441,8 +452,11 @@ class UC_ksampler:
         if VAE_Decode:
             if vae is None:
                 raise ValueError("UC_ksampler needs VAE in context when VAE_Decode is enabled")
-            output_image = VAEDecode().decode(vae, latent)[0]
-            if audio_vae is not None:
+            if isinstance(vae.first_stage_model, AceMusicFlashDecoder):
+                output_audio = vae_decode_audio(audio_vae if audio_vae is not None else vae, latent)
+            else:
+                output_image = VAEDecode().decode(vae, latent)[0]
+            if audio_vae is not None and not isinstance(vae.first_stage_model, AceMusicFlashDecoder):
                 output_audio = vae_decode_audio(audio_vae, latent)
 
         output_context = new_context(
@@ -575,14 +589,17 @@ class UC_ksampler_custom:
                 batch_size = 1
                 width = 512
                 height = 512
-            if ratio_selected not in ("None", "customer_WxH", self.custom_ratio):
-                width = self.ratio_dict[ratio_selected]["width"]
-                height = self.ratio_dict[ratio_selected]["height"]
-            width = max(int(width / 8) * 8, 64)
-            height = max(int(height / 8) * 8, 64)
-            black_tensor = pil2tensor(Image.new("RGB", (width, height), color=(0, 0, 0)))
-            latent = VAEEncode().encode(vae, black_tensor)[0]
-            latent["samples"] = comfy.utils.repeat_to_batch_size(latent["samples"], batch_size)
+            if isinstance(vae.first_stage_model, AceMusicFlashDecoder):
+                latent = _uc_empty_audio_latent(positive, batch_size)
+            else:
+                if ratio_selected not in ("None", "customer_WxH", self.custom_ratio):
+                    width = self.ratio_dict[ratio_selected]["width"]
+                    height = self.ratio_dict[ratio_selected]["height"]
+                width = max(int(width / 8) * 8, 64)
+                height = max(int(height / 8) * 8, 64)
+                black_tensor = pil2tensor(Image.new("RGB", (width, height), color=(0, 0, 0)))
+                latent = VAEEncode().encode(vae, black_tensor)[0]
+                latent["samples"] = comfy.utils.repeat_to_batch_size(latent["samples"], batch_size)
 
         positive = _apt_second_pass_positive(positive, context_latent, latent)
 
@@ -604,7 +621,7 @@ class UC_ksampler_custom:
         if noise is None:
             noise = RandomNoise().get_noise(seed)[0]
         if guider is None:
-            guider = CFGGuider().get_guider(sample_model, positive, negative, cfg)[0]
+            guider = BasicGuider().get_guider(sample_model, positive)[0]
         if sigmas is None:
             sigmas = BasicScheduler().get_sigmas(sample_model, scheduler, steps, denoise)[0]
 
@@ -615,8 +632,11 @@ class UC_ksampler_custom:
         if VAE_Decode:
             if vae is None:
                 raise ValueError("UC_ksampler_custom needs VAE in context when VAE_Decode is enabled")
-            output_image = VAEDecode().decode(vae, latent)[0]
-            if audio_vae is not None:
+            if isinstance(vae.first_stage_model, AceMusicFlashDecoder):
+                output_audio = vae_decode_audio(audio_vae if audio_vae is not None else vae, latent)
+            else:
+                output_image = VAEDecode().decode(vae, latent)[0]
+            if audio_vae is not None and not isinstance(vae.first_stage_model, AceMusicFlashDecoder):
                 output_audio = vae_decode_audio(audio_vae, latent)
 
         output_context = new_context(

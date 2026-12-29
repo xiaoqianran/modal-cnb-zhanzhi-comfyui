@@ -52,7 +52,7 @@ from .modules.impact.impact_pack import (
     LatentSender, LatentReceiver, ImpactWildcardProcessor, ImpactWildcardEncode, ImpactSchedulerAdapter, CropRegionXYFactorDetailerHookProvider,
 )
 from .modules.impact.detectors import (
-    SAMDetectorCombined, SAMDetectorSegmented, BboxDetectorForEach, SegmDetectorForEach, SimpleDetectorForAnimateDiff, SAM2VideoDetectorSEGS,
+    SAMDetectorCombined, SAMDetectorSegmented, SAMDetectorPoints, BboxDetectorForEach, SegmDetectorForEach, SimpleDetectorForAnimateDiff, SAM2VideoDetectorSEGS,
     SAM3VideoDetectorSEGS, SimpleDetectorForEach, SimpleDetectorForEachPipe, BboxDetectorCombined, SegmDetectorCombined,
 )
 from .modules.impact.pipe import (
@@ -98,7 +98,7 @@ from .modules.impact.hook_nodes import (
 from .modules.impact.animatediff_nodes import (
     DetailerForEachPipeForAnimateDiff, SEGSPaste, SEGSDetailerForAnimateDiff,
 )
-from .modules.impact.wildcard_source import LoraWildcardSource, TextWildcardSource
+from .modules.impact.wildcard_source import LoraWildcardSelector, LoraWildcardSource, TextWildcardSource
 
 import threading
 
@@ -123,6 +123,7 @@ NODE_CLASS_MAPPINGS = {
 
     "SAMDetectorCombined": SAMDetectorCombined,
     "SAMDetectorSegmented": SAMDetectorSegmented,
+    "SAMDetectorPoints": SAMDetectorPoints,
 
     "FaceDetailer": FaceDetailer,
     "FaceDetailerPipe": FaceDetailerPipe,
@@ -260,6 +261,7 @@ NODE_CLASS_MAPPINGS = {
     "ImpactWildcardEncode": ImpactWildcardEncode,
     "LoraWildcardSource": LoraWildcardSource,
     "TextWildcardSource": TextWildcardSource,
+    "LoraWildcardSelector": LoraWildcardSelector,
 
     "SEGSUpscaler": SEGSUpscaler,
     "SEGSUpscalerPipe": SEGSUpscalerPipe,
@@ -397,6 +399,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
 
     "SAMDetectorCombined": "SAMDetector (combined)",
     "SAMDetectorSegmented": "SAMDetector (segmented)",
+    "SAMDetectorPoints": "SAMDetector (points)",
     "FaceDetailerPipe": "FaceDetailer (pipe)",
     "MaskDetailerPipe": "MaskDetailer (pipe)",
 
@@ -510,7 +513,8 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "GITSSchedulerFuncProvider": "GITSScheduler Func Provider",
     "ImpactNegativeConditioningPlaceholder": "Negative Cond Placeholder",
     "LoraWildcardSource": "Lora Wildcard Source / Modes",
-    "TextWildcardSource": "Text Wildcard Source / Modes"
+    "TextWildcardSource": "Text Wildcard Source / Modes",
+    "LoraWildcardSelector": "Lora Wildcard Selector"
 }
 
 

@@ -5,6 +5,18 @@ export const COLORS = {red:"#ff3030", blue:"#3070ff", yellow:"#ffdf00", cyan:"#0
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/;
 export function readDraft(text) {
     const value=JSON.parse(text);
+    // Prepare rejects duplicate fields. Check already valid JSON before a
+    // pretty-print can silently keep just the last ID, action or rectangle.
+    const scopes=[];
+    for (const [token] of text.matchAll(/[{}]|"(?:\\.|[^"\\])*"(?:\s*:)?/g)) {
+        if (token==="{") scopes.push(new Set());
+        else if (token==="}") scopes.pop();
+        else if (token.endsWith(":")) {
+            const name=JSON.parse(token.slice(0,-1)),scope=scopes[scopes.length-1];
+            if (scope.has(name)) throw Error("标记 JSON 字段重复："+name);
+            scope.add(name);
+        }
+    }
     if (!value || !Array.isArray(value.markers) || !Array.isArray(value.relations))
         throw Error("JSON需要markers和relations数组。");
     if (value.markers.some(m=>!m || typeof m!=="object" || Array.isArray(m) ||
@@ -148,9 +160,18 @@ export async function rgbSHA(imageData) {
     for (let i=0,j=0;i<imageData.data.length;i+=4) {
         rgb[j++]=imageData.data[i]/255; rgb[j++]=imageData.data[i+1]/255; rgb[j++]=imageData.data[i+2]/255;
     }
+    return hexSHA(new Uint8Array(rgb.buffer));
+}
+
+// The old RGB digest alone cannot distinguish the same bytes in a different raster.
+export function previewSHA({width,height},rgbDigest) {
+    return hexSHA(new TextEncoder().encode(''+width+'x'+height+':'+rgbDigest));
+}
+
+async function hexSHA(data) {
     const bytes=globalThis.crypto?.subtle
-        ? new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256",rgb))
-        : await portableSHA256(new Uint8Array(rgb.buffer));
+        ? new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256",data))
+        : await portableSHA256(data);
     return [...bytes].map(b=>b.toString(16).padStart(2,"0")).join("");
 }
 

@@ -1,13 +1,25 @@
 // Persistent D1 services; UI drafts are separate from saved server revisions.
 import { radarCandidateInputState } from './radar_state.mjs';
-import {middleAssetIds,middleInputState,remapMiddleAsset,requiresMiddleProtocol,assertMiddleProtocol,validateMiddleDraft} from './keyframes_state.mjs';
+import {shotDuration,middleAssetIds,middleInputState,remapMiddleAsset,requiresMiddleProtocol,assertMiddleProtocol,validateMiddleDraft} from './keyframes_state.mjs';
 import {controlAssetIds,controlInputState,controlSamplingMode,remapControlAsset,requiresControlProtocol,assertControlProtocol,validateControlProject} from './control_state.mjs';
 import {sha256UTF8} from './content_hash.mjs';
 import {configurationEvidenceText} from './candidate_diagnostics.mjs';
-export function directorServiceBase(moduleURL) {
+// Keep the mount point selected by ComfyUI (including /api and subpath proxies).
+function directorMount(moduleURL) {
     const local = new URL('.', moduleURL);
-    return /^\/(?:api\/)?minimax_h3_t8\/director\/$/.test(local.pathname)
-        ? local : new URL('/api/minimax_h3_t8/director/', moduleURL);
+    if (local.pathname.endsWith('/minimax_h3_t8/director/ui-modules/')) return new URL('../', local);
+    if (local.pathname.endsWith('/minimax_h3_t8/director/')) return local;
+    if (/\/extensions\/[^/]+\/director\/$/.test(local.pathname)) {
+        return new URL('../../../api/minimax_h3_t8/director/', local);
+    }
+    return null;
+}
+export function directorServiceBase(moduleURL) {
+    return directorMount(moduleURL) ?? new URL('/api/minimax_h3_t8/director/', moduleURL);
+}
+export function directorViewEndpoint(pageURL) {
+    const base = directorMount(pageURL);
+    return base ? new URL('../../view', base) : new URL('/view', pageURL);
 }
 export function directorUUID() {
     if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
@@ -116,7 +128,7 @@ export function directorShotInputKey(doc, shot, assets = []) {
     if(activeSampling.lora_mode==='none')activeSampling.loras=[];
     if(generation.lora_mode==='none')generation.loras=[];
     const controlMode=controlSamplingMode(doc,shot);
-    const ids = [...new Set([...(doc.sharedRefs || []),...(shot.tray || []),shot.first,shot.last,...(shot.refs || []),shot.audio,...middleAssetIds(shot,true),...controlAssetIds(shot,true,controlMode)].filter(Boolean))];
+    const ids = [...new Set([...(doc.sharedRefs || []),...(shot.tray || []),shot.first,shot.last,...(shot.refs || []),shot.audio,...middleAssetIds(shot,true),...(shot.castBindings||[]).flatMap(c=>[c.face,c.wardrobe,c.prop,c.voice]),...controlAssetIds(shot,true,controlMode)].filter(Boolean))];
     const media = new Map(assets.map(item=>[item.id,item]));
     const value = {
         global:doc.global || '', sharedRefs:doc.sharedRefs || [], mode:shot.mode, sound:shot.sound,
@@ -132,6 +144,15 @@ export function directorShotInputKey(doc, shot, assets = []) {
         d3:shot.d3Inherit===false?shot.d3:doc.d3 || shot.d3,
         assets:ids.map(id=>{const a=media.get(id)||{};return {id,sha256:a.sha256,kind:a.kind,width:a.width,height:a.height,duration:a.duration,has_audio:a.has_audio};}),
     };
+    if(shot.castBindings?.length)value.castBindings=shot.castBindings;
+    const scopeRules = doc.referenceScope || [];
+    if (scopeRules.length) {
+        value.referenceScope = scopeRules;
+        if (scopeRules.some(row=>row.ranges)) value.referenceScopeClock = doc.shots.map(s=>({
+            id:s.id, manualDuration:s.manualDuration, autoDuration:s.autoDuration, writingMode:s.writingMode,
+            eventEnds:(s.events || []).map(e=>e.end),sound:s.sound,audio:s.audio,start:s.start,end:s.end,
+        }));
+    }
     const candidate = radarCandidateInputState(doc, shot, assets);
     const middle = middleInputState(shot);
     if (middle !== undefined) value.middleKeyframes = middle;
@@ -168,20 +189,46 @@ export function makeDirectorServices(ctx) {
     const base = directorServiceBase(import.meta.url);
     const id = directorUUID;
     const onlineNote = "D2a–D2c：文字、首帧、首尾、参考素材、原音驱动和参考音色均按正式 Core 配方编译；GPU画质仍需逐项验收。";
+    // A session copy is a last resort, never presented as durable local storage.
+    const recoveryRead = key => storageRead('sessionStorage', key) ?? storageRead('localStorage', key);
+    function recoveryWrite(key, raw) {
+        if (storageWrite('localStorage', key, raw)) {
+            storageRemove('sessionStorage', key);
+            return true;
+        }
+        storageWrite('sessionStorage', key, raw);
+        return false;
+    }
+    let unsafeDraft = false, unsafeEditor = false, draftTimer = null, lastTypedWrite = -Infinity;
+    const warning = $('[data-recovery-warning]');
+    function markProtection(failed) {
+        unsafeDraft = failed;
+        if (warning) warning.hidden = !failed;
+        reportActivity();
+    }
+    function reportActivity() {
+        if (window.parent && window.parent !== window) parent.postMessage({
+            type:'t8-director:activity', batch:!!activeBatch, busy:!!busy, unsafe:unsafeDraft || unsafeEditor,
+            pausing:!!activeBatch && pauseBatch, progress:activeBatch ? $('[data-batch-progress]')?.textContent : '',
+        }, location.origin);
+    }
     let tab = storageRead('sessionStorage', 't8director.tab') || id();
     storageWrite('sessionStorage', 't8director.tab', tab);
     let draftKey = "t8director.draft:" + tab;
+    // Part of the saved envelope, including the snapshot used by external-take registration.
+    let directorSaveId;
     let projectId = id(), revision = 0, title = "我的第一部短片", busy = false, saving = false, reconnectId = null;
     let projectEpoch = 0;
     let resultRequest = 0, compileRequest = 0, d3Request = 0, projectLoadRequest = 0, editEpoch = 0;
     let reconnectTarget = null, lastJobDialog = null;
+    let leaving=false, batchLabel='';
     let activeBatch = null, pauseBatch = false, versionRequest = 0, tasksRequest = 0, versionCopy = null, configurationRequest = 0;
-    let externalTakeDialog = null;
+    let externalTakeDialog = null, conversionVersionDialog = null;
     const completedResults = new Map();
     const contextToken = () => `${projectId}:${projectEpoch}`;
     let latest = null, latestSnapshot = null, importFile = null, activeJobId = null, activeUpload = null, stopWatchingJob = null;
     let activeJobKey = "t8director.activeJob:" + tab;
-    let scopeFallbackDraft = null, releaseScope = null, scopeClaimed = false;
+    let scopeFallbackDraft = null, scopeFallbackEditor = null, releaseScope = null, scopeClaimed = false;
     const pendingRequests = new Map();
     let pendingRequestReview = null;
     let pendingProjectSwitch = null;
@@ -190,9 +237,13 @@ export function makeDirectorServices(ctx) {
     // lock for this document so a second live document cannot share its draft.
     async function claimScope(recoverCurrent = false) {
         const oldTab = tab;
-        const recovery = recoverCurrent ? JSON.stringify(envelope()) : storageRead('localStorage', draftKey);
+        const recovery = recoverCurrent ? JSON.stringify(envelope()) : recoveryRead(draftKey);
         const job = storageRead('sessionStorage', activeJobKey);
-        const editorDrafts = storageRead('localStorage', 't8director.editors:' + oldTab);
+        const editorDrafts = scopeFallbackEditor ?? recoveryRead('t8director.editors:' + oldTab);
+        const handoff = storageRead('sessionStorage', 't8director.handoff');
+        storageRemove('sessionStorage', 't8director.handoff');
+        // A duplicate tab inherits sessionStorage, but not a pagehide handoff.
+        const isolated = () => !recoverCurrent && handoff === oldTab ? oldTab : id();
         const locks = window.navigator?.locks;
         if (locks?.request) {
             const acquire = candidate => new Promise((resolve, reject) => {
@@ -202,25 +253,50 @@ export function makeDirectorServices(ctx) {
                 }).catch(reject);
             });
             try { while (!await acquire(tab)) tab = id(); }
-            catch { tab = id(); } // No lock service: use a fresh isolated namespace.
-        } else if (window.navigator) {
-            // Older/insecure browsers: transfer the recovery content to a new
-            // document namespace; never discard it when refreshing.
-            tab = id();
-        }
+            catch { tab = isolated(); }
+        } else if (window.navigator) tab = isolated();
         draftKey = 't8director.draft:' + tab;
         activeJobKey = 't8director.activeJob:' + tab;
-        storageWrite('sessionStorage', 't8director.tab', tab);
         if (tab !== oldTab) {
-            if (recovery) { scopeFallbackDraft = recovery; storageWrite('localStorage', draftKey, recovery); }
+            if (recovery) { scopeFallbackDraft = recovery; recoveryWrite(draftKey, recovery); }
             if (job) storageWrite('sessionStorage', activeJobKey, job);
-            if (editorDrafts) storageWrite('localStorage', 't8director.editors:' + tab, editorDrafts);
+            if (editorDrafts) {
+                const editorKey = 't8director.editors:' + tab;
+                recoveryWrite(editorKey, editorDrafts);
+                scopeFallbackEditor = recoveryRead(editorKey) === editorDrafts ? null : editorDrafts;
+            }
+            // Never replace the recovery pointer with an empty namespace.
+            if ((!recovery || recoveryRead(draftKey) === recovery) && !scopeFallbackEditor)
+                storageWrite('sessionStorage', 't8director.tab', tab);
         }
         scopeClaimed = true;
     }
     ctx.root.inert = true;
     const scopeReady = claimScope();
-    window.addEventListener('pagehide', () => { releaseScope?.(); releaseScope = null; });
+    $('[data-recovery-export]')?.addEventListener?.('click', () => download("director.project.json", envelope()));
+    window.addEventListener('beforeunload', event => {
+        flushDraft();
+        if (unsafeDraft || unsafeEditor) { event.preventDefault(); event.returnValue = ''; }
+    });
+    document.addEventListener?.('visibilitychange', () => { if (document.hidden) flushDraft(); });
+    function leaveDirector() {
+        flushDraft();
+        leaving = pauseBatch = true;
+        stopWatchingJob?.('detached'); // The server owns the current task; keep its recovery ID.
+    }
+    window.addEventListener('t8-director:leaving', leaveDirector);
+    window.addEventListener('t8-director:check-leave', event => {
+        flushDraft();
+        if (unsafeDraft || unsafeEditor) event.preventDefault();
+    });
+    window.addEventListener('t8-director:pause', pauseAfterShot);
+    window.addEventListener('pagehide', event => {
+        if (!event.persisted) leaveDirector(); else pauseBatch=true;
+        flushDraft();
+        if (!event.persisted && scopeClaimed && storageRead('sessionStorage','t8director.tab') === tab)
+            storageWrite('sessionStorage','t8director.handoff',tab);
+        releaseScope?.(); releaseScope = null;
+    });
     window.addEventListener('pageshow', event => {
         if (!event.persisted) return;
         ctx.root.inert = true;
@@ -297,15 +373,42 @@ export function makeDirectorServices(ctx) {
         const aliasMaps = {};
         for (const s of ctx.doc().shots) aliasMaps[s.id] = Object.fromEntries([...ctx.tokenMap(s)].map(([aid, alias]) => [alias, aid]));
         return { schema: "t8.minimax_h3.director_project", version: 2, id: projectId, revision, title,
+            ...(directorSaveId ? {directorSaveId} : {}),
             doc: structuredClone(ctx.doc()), current: selectedCurrent, aliasMaps,
             assets: [...ctx.assets().values()].map(a => Object.fromEntries(Object.entries(a).filter(([key]) => !["url", "file", "peaks", "missing"].includes(key)))) };
     };
-    async function request(path, body, method = body ? "POST" : "GET", signal) {
-        const response = await fetch(new URL(path, base), { method, credentials: "same-origin", signal,
-            ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) });
-        const data = await response.json();
-        if (!response.ok) { const e = Error(data.error || "服务端请求失败"); e.status = response.status; e.data = data; throw e; }
-        return data;
+    async function request(path, body, method = body ? "POST" : "GET", signal, metrics) {
+        const readOnly = method === "GET" || path.startsWith("results/");
+        const projectWrite = method === "POST" && path.startsWith("projects/") && !!body?.project;
+        const bounded = window.setTimeout && (projectWrite || (readOnly && /^(?:jobs|projects|results|batches|models)(?:\/|$)/.test(path)));
+        const controller = bounded ? new AbortController() : null;
+        const abort = () => controller.abort();
+        let expired = false, timer;
+        if (bounded) {
+            if (signal?.aborted) abort();
+            else signal?.addEventListener('abort', abort, {once:true});
+            timer = window.setTimeout(() => { expired = true; abort(); }, projectWrite ? 30000 : 15000);
+        }
+        try {
+            const response = await fetch(new URL(path, base), { method, credentials: "same-origin", signal:controller?.signal || signal,
+                ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) });
+            let data;
+            try { data = await response.json(); }
+            catch (error) {
+                if (error.name === 'AbortError') throw error;
+                const failure = Error("服务端未返回有效 JSON（HTTP " + response.status + "），请检查 Core 或代理。");
+                failure.status=response.status; throw failure;
+            }
+            if (!response.ok) { const e = Error(data?.error || "服务端请求失败（HTTP " + response.status + "）"); e.status = response.status; e.data = data; throw e; }
+            if (metrics) metrics.header = response.headers?.get?.("Server-Timing") || "";
+            return data;
+        } catch (error) {
+            if (expired && projectWrite) throw Error("保存等待超时，尚不确定是否已写入。请重试同一保存操作以核对版本；没有自动重试。");
+            if (expired) throw Error("读取超时，请检查连接后重试；没有重新提交任务。");
+            throw error;
+        } finally {
+            if (bounded) { window.clearTimeout(timer); signal?.removeEventListener('abort', abort); }
+        }
     }
     const boardPath=id=>'reference-boards/'+encodeURIComponent(id);
     const referenceBoards={
@@ -319,11 +422,20 @@ export function makeDirectorServices(ctx) {
             return response.blob();
         },
     };
+    function readResults(owner, signal) {
+        // Keep all IDs together: legacy eight-character prefixes must be unique
+        // across the entire project, not just across a page of results.
+        const ids = ctx.doc().shots.map(shot=>shot.id);
+        const path = "results/" + encodeURIComponent(owner);
+        const query = new URLSearchParams(ids.map(id=>['shot',id])).toString();
+        const target = path + (query ? "?" + query : "");
+        if (new URL(target, base).href.length > 6000 || ids.length > 200)
+            return request(path,{shot_ids:ids},'POST',signal);
+        return request(target,undefined,'GET',signal);
+    }
     async function loadResults(owner = projectId, autoOpen = false) {
         const epoch = projectEpoch, sequence = ++resultRequest;
-        const shots = ctx.doc().shots.map(shot => ["shot", shot.id]);
-        const query = new URLSearchParams(shots).toString();
-        const data = await request("results/" + encodeURIComponent(owner) + (query ? "?" + query : ""));
+        const data = await readResults(owner);
         if (owner === projectId && epoch === projectEpoch && sequence === resultRequest) {
             // A lagging server index cannot erase a completion already observed here.
             for (const item of data.results || []) {
@@ -334,11 +446,26 @@ export function makeDirectorServices(ctx) {
         }
         return data.results || [];
     }
+    function flushDraft() { if (draftTimer !== null) draft(); }
+    function scheduleDraft() {
+        latest = null;
+        if (!window.setTimeout || !window.clearTimeout || !scopeClaimed) return draft();
+        // Protect the first change immediately. Throttle, don't debounce: a
+        // continuous typing session must not starve the recovery snapshot.
+        const write = () => { lastTypedWrite = performance.now(); draft(); };
+        const wait = 100 - (performance.now() - lastTypedWrite);
+        if (wait <= 0) write();
+        else if (draftTimer === null) draftTimer = window.setTimeout(write, wait);
+    }
     function draft() {
+        if (draftTimer !== null) { window.clearTimeout(draftTimer); draftTimer = null; }
         latest = null;
         const checked = $("[data-preflight-status]");
         if (checked) checked.textContent = "草稿或镜头已更改，请重新检查；下方是旧检查记录。";
-        const cached = scopeClaimed && storageWrite('localStorage', draftKey, JSON.stringify(envelope()));
+        const cached = scopeClaimed && recoveryWrite(draftKey, JSON.stringify(envelope()));
+        if (scopeClaimed && !scopeFallbackEditor && (cached || storageRead('sessionStorage',draftKey) !== null))
+            storageWrite('sessionStorage','t8director.tab',tab);
+        markProtection(!cached);
         $("[data-save]").textContent = cached ? `本标签草稿已恢复保护 · 服务端版本 ${revision} · 请保存项目` : "浏览器草稿保存失败：可先导出 project.json，再重试服务端保存";
         return !!cached;
     }
@@ -360,7 +487,7 @@ export function makeDirectorServices(ctx) {
     }
     function editorRecovery(key, value) {
         const storageKey = 't8director.editors:' + tab;
-        let entries; try { entries = JSON.parse(storageRead('localStorage', storageKey) || '{}'); } catch { entries = {}; }
+        let entries; try { entries = JSON.parse(scopeFallbackEditor ?? recoveryRead(storageKey) ?? '{}'); } catch { entries = {}; }
         if (!entries || typeof entries !== 'object' || Array.isArray(entries)) entries = {};
         const scopedKey = projectId + ':' + key;
         if (value === undefined) {
@@ -369,7 +496,13 @@ export function makeDirectorServices(ctx) {
                 Array.isArray(saved.tokens) && saved.tokens.every(pair=>Array.isArray(pair)&&pair.length===2&&pair.every(v=>typeof v==='string')) ? saved : null;
         }
         if (value === null) delete entries[scopedKey]; else entries[scopedKey] = value;
-        return storageWrite('localStorage', storageKey, JSON.stringify(entries));
+        if (!Object.keys(entries).length) {
+            storageRemove('localStorage',storageKey); storageRemove('sessionStorage',storageKey);
+            scopeFallbackEditor=null;return true;
+        }
+        const raw=JSON.stringify(entries), cached=recoveryWrite(storageKey,raw);
+        scopeFallbackEditor=recoveryRead(storageKey)===raw?null:raw;
+        return cached;
     }
     function switchProject(p, ticket, note = '') {
         if (!acceptProjectLoad(ticket)) return;
@@ -391,17 +524,40 @@ export function makeDirectorServices(ctx) {
         hydrate(p); $("[data-dialog]").close(); draft();
         if (note) notify(note);
     }
+    async function loadProject(owner, signal) {
+        const project = await request("projects/" + encodeURIComponent(owner),undefined,'GET',signal);
+        if (project?.id !== owner) throw Error("读取的项目与所选项目不一致，未替换当前草稿。");
+        return project;
+    }
     function hydrate(p) {
         if (p.schema !== "t8.minimax_h3.director_project" || ![0, 1, 2].includes(p.version) || !Array.isArray(p.doc?.shots) || !p.doc.shots.length) throw Error("不是支持的导演台项目，保留原文件");
+        // Match the server's v0 defaults; prepare the entire replacement before
+        // changing ownership, clearing results or invalidating pending requests.
+        if (p.version === 0) p = {title:"我的短片", assets:[], revision:0, ...p};
+        if (typeof p.id !== "string" || !p.id || typeof p.title !== "string" ||
+            !Number.isSafeInteger(p.revision) || p.revision < 0 || !Array.isArray(p.assets))
+            throw Error("项目身份、版本或素材清单无效，保留当前草稿。");
+        const shots = new Set(p.doc.shots.map(s=>s?.id));
+        if (shots.size !== p.doc.shots.length || !shots.has(p.current) ||
+            [...shots].some(key=>typeof key !== "string" || !key))
+            throw Error("项目镜头 ID 重复或当前镜头不存在，保留当前草稿。");
+        const assets = new Map();
+        for (const a of p.assets) {
+            if (typeof a?.id !== "string" || !a.id || assets.has(a.id)) throw Error("素材 ID 缺失或重复，保留当前草稿。");
+            assets.set(a.id, materialize(a));
+        }
         p.doc.shots.forEach(validateMiddleDraft);
         validateControlProject(p);
         // Never use client-supplied URLs, filesystem paths or executable code.
-        projectEpoch++;
-        completedResults.clear();
-        projectId = p.id; revision = p.revision; title = p.title;
         const restored = structuredClone(p.doc);
         restored.sampling ??= { mode: "single" };
-        ctx.replace(restored, p.current, new Map(p.assets.map(a => [a.id, materialize(a)])));
+        projectEpoch++;
+        completedResults.clear();
+        if (draftTimer !== null) { window.clearTimeout(draftTimer); draftTimer = null; }
+        lastTypedWrite = -Infinity;
+        projectId = p.id; revision = p.revision; title = p.title;
+        directorSaveId = typeof p.directorSaveId === "string" ? p.directorSaveId : undefined;
+        ctx.replace(restored, p.current, assets);
         latest = null; ctx.resetHistory(); ctx.render();
         loadResults(projectId, true).catch(error => notify("镜头成片记录暂时无法读取：" + error.message));
         refreshBatchButton(projectId).catch(error => notify("批次读取失败；没有自动提交：" + error.message));
@@ -418,7 +574,50 @@ export function makeDirectorServices(ctx) {
         const anchor = document.createElement("a"); anchor.href = url; anchor.download = name; anchor.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
+    // Store the attempt ID with the ordinary project (extra fields are round-tripped
+    // by ProjectStore). The receipt has to match that write AND its user content;
+    // equal revisions or equal text from another tab are not acknowledgements.
+    function sameSavedContent(stored, sent) {
+        const snapshot = p => [p.id,p.title,p.current,p.doc,p.aliasMaps||{},
+            (p.assets||[]).map(a=>[a.id,a.kind,a.sha256,a.size])];
+        return stored.revision === sent.revision + 1 && stored.directorSaveId === sent.directorSaveId &&
+            stableJSON(snapshot(stored)) === stableJSON(snapshot(sent));
+    }
+    async function saveCurrent(project) {
+        const key='t8director.save:'+tab+':'+project.id;
+        let pending=pendingRequests.get(key);
+        if (!pending) try { pending=JSON.parse(storageRead('sessionStorage',key)); } catch { /* Optional. */ }
+        const forget=()=>{pendingRequests.delete(key);storageRemove('sessionStorage',key);};
+        if (pending?.directorSaveId && pending.id===project.id && pending.revision===project.revision) {
+            let remote;
+            try { remote=await request('projects/'+encodeURIComponent(project.id)); }
+            catch(error) { if (error.status!==404 || project.revision!==0) throw error; }
+            if (remote && remote.revision!==project.revision) {
+                if (!sameSavedContent(remote,pending))
+                    throw Error('服务端版本与上次提交不一致，未覆盖。请先导出本地草稿，再打开项目对照或另存副本。');
+                forget();
+                return {saved:remote,confirmed:pending};
+            }
+        }
+        const sent={...project,directorSaveId:id()};
+        pendingRequests.set(key,sent);
+        storageWrite('sessionStorage',key,JSON.stringify(sent));
+        try {
+            const saved=await request("projects/"+project.id,{project:sent,expected_revision:project.revision});
+            if (saved?.revision===project.revision+1 && (saved.id===undefined || saved.id===project.id)) forget();
+            return {saved,confirmed:sent};
+        } catch (error) {
+            if ([400,409,422].includes(error.status)) forget();
+            throw error;
+        }
+    }
+    function copySnapshot({directorSaveId: _attempt, ...draft}, copyId) {
+        const p={...structuredClone(draft),id:copyId,revision:0,title:draft.title+' · 副本'};
+        clearAdoption(p.doc);
+        return p;
+    }
     async function save(copy = false) {
+        flushDraft();
         if (saving) { notify('项目正在保存，请等待本次确认；新编辑仍保留在草稿。'); return; }
         saving = true; $("[data-save]").textContent = "正在保存到服务端…";
         const epoch = projectEpoch;
@@ -427,18 +626,20 @@ export function makeDirectorServices(ctx) {
             const copyKey = 't8director.copy:' + before.id;
             let pendingCopy = null;
             try { pendingCopy = pendingRequests.get(copyKey) || JSON.parse(storageRead('sessionStorage', copyKey) || 'null'); } catch { /* Corrupt optional cache. */ }
-            const p = copy ? (pendingCopy?.project && !pendingCopy.rejected ? pendingCopy.project : { ...structuredClone(before), id: pendingCopy?.project?.id || id(), revision: 0, title: before.title + " · 副本" }) : before;
+            const p = copy ? (pendingCopy?.project && !pendingCopy.rejected ? pendingCopy.project : copySnapshot(before,pendingCopy?.project?.id || id())) : before;
             let backupOK = true;
             if (copy) {
-                clearAdoption(p.doc);
                 // Backup is attempted BEFORE creating a server copy. A failed
                 // optional backup must not turn a successful remote save into failure.
                 backupOK = storageWrite('localStorage', draftKey + ':backup:' + before.id, JSON.stringify(before));
                 pendingCopy = {project:p}; pendingRequests.set(copyKey,pendingCopy);
                 storageWrite('sessionStorage', copyKey, JSON.stringify(pendingCopy));
             }
-            let saved;
-            try { saved = await request("projects/" + p.id, { project: p, expected_revision: p.revision }); }
+            let saved, confirmed=p;
+            try {
+                if(copy) saved = await request("projects/" + p.id, { project: p, expected_revision: p.revision });
+                else ({saved,confirmed}=await saveCurrent(p));
+            }
             catch (error) {
                 if(copy && error.status===400){
                     pendingCopy={project:p,rejected:true};pendingRequests.set(copyKey,pendingCopy);
@@ -453,7 +654,11 @@ export function makeDirectorServices(ctx) {
                 }
                 saved = existing;
             }
-            const savedProject = { ...p, revision: saved.revision };
+            // Legacy servers return just the next revision. Check ownership
+            // whenever the server also echoes a project identity.
+            if (saved?.revision !== p.revision + 1 || (saved.id !== undefined && saved.id !== p.id))
+                throw Error("保存回执与项目或版本不符；请核对服务端版本，当前草稿保留。");
+            const savedProject = { ...confirmed, revision: saved.revision };
             if (copy) { pendingRequests.delete(copyKey); storageRemove('sessionStorage',copyKey); }
             // A response belongs to the document that initiated it, never a subsequently opened project.
             if (epoch !== projectEpoch) {
@@ -461,20 +666,26 @@ export function makeDirectorServices(ctx) {
                 notify("先前项目已保存；当前打开的项目与草稿保持不变。");
                 return;
             }
-            const copyDraft = {...structuredClone(before),id:p.id,revision:p.revision,title:before.title+' · 副本'}; clearAdoption(copyDraft.doc);
-            const changed = JSON.stringify(envelope()) !== JSON.stringify(before) || (copy && stableJSON(copyDraft) !== stableJSON(p));
+            // A new write ID is not an edit. Keep it on the acknowledged snapshot
+            // so registration and other identity-bound actions see precisely what was saved.
+            const expected = copy ? copySnapshot(before,p.id) : {...before,directorSaveId:confirmed.directorSaveId};
+            const changed = stableJSON(expected)!==stableJSON(confirmed) || JSON.stringify(envelope()) !== JSON.stringify(before);
             if (copy) {
                 backupOK = storageWrite('localStorage', draftKey + ':backup:' + before.id, JSON.stringify(envelope())) && backupOK;
                 projectEpoch++;
                 projectId = p.id;
                 clearAdoption(ctx.doc());
                 completedResults.clear(); ctx.clearResults?.(); ctx.resetHistory();
-                if (title === before.title) title = p.title;
+                // p may be an earlier attempt whose reply was lost. Keep a
+                // title edited before retry just as we keep edits during POST.
+                if (title === before.title && expected.title === p.title) title = p.title;
                 $("[data-project-title]").value = title;
             }
             revision = saved.revision;
+            directorSaveId = savedProject.directorSaveId;
             // Keep edits made while the request was in flight, with the new CAS revision.
             const draftOK = draft();
+            if (!changed && !draftOK) markProtection(false); // This exact snapshot is now on the server.
             syncProjectURL();
             const lastOK = storageWrite('localStorage', 't8director.lastProject', projectId);
             $("[data-save]").textContent = changed ? `已保存请求时的版本 ${revision} · 后续编辑已保留在草稿，请再次保存` : `已真实保存到服务端 · 版本 ${revision}`;
@@ -530,7 +741,7 @@ export function makeDirectorServices(ctx) {
         // Changing project, shot or draft invalidates this preview, not the new context.
         if (epoch !== projectEpoch || sequence !== compileRequest || snapshot !== JSON.stringify(envelope())) return result;
         assertMiddleProtocol(p,result,[p.current]);
-        assertControlProtocol(p,result,[p.current]);
+        assertControlProtocol(p,result,[p.current]);assertCast(p,result,[p.current]);
         const shot = result.shots?.find(s => s.id === p.current);
         if (!shot?.canvas) throw Error("预检响应缺少请求镜头的画布信息，请重试。");
         latest = result;
@@ -551,13 +762,207 @@ export function makeDirectorServices(ctx) {
             ${submission.audio_selection ? `<p>声音选用区间：${esc(submission.audio_selection.start)}–${esc(submission.audio_selection.end)} 秒</p>` : ''}
             <pre style="white-space:pre-wrap">${esc(submission.prompt)}</pre>
             ${submission.content_sha256 ? `<small title="${esc(submission.content_sha256)}">本次素材与提示词身份 ${esc(submission.content_sha256.slice(0,12))}</small>` : ''}</details>` : "";
-        showDialog("当前镜头编译预检", `<p data-preflight-status role="status">${latest.ready ? "项目与素材检查通过" : "请先解决当前镜头的问题"} · 不代表依赖、GPU 或画质已验收。</p>${geometry}${issues ? `<ul class="w-preflight-issues">${issues}</ul>` : ""}${warnings ? `<details open><summary>提醒（不等于禁止生成）</summary><ul>${warnings}</ul></details>` : ""}${inputs}${currentInputs}<p>其他镜头的未完成草稿不会阻止当前镜头。</p><details><summary>技术详情与原始报告</summary><pre>${esc(JSON.stringify({ errors: latest.errors, warnings: latest.warnings, current_shot: shot, compilation_sha256: latest.compilation_sha256 }, null, 2))}</pre></details>`);
+        const window = shot.reference_scope;
+        const states = {active:'本镜生效',outside:'本镜不生效',partial:'只覆盖部分镜头，不能提交',
+            clock_unavailable:'全片帧坐标待修复',voice_only:'仅旁白不送图',muted:'本镜停用参考伴音',selected_voice:'指定声线，保持使用'};
+        const scopeInputs = window ? `<details open data-reference-scope-report><summary>参考生效范围</summary>
+            <p>${window.window ? `全片帧 [${esc(window.window[0])}, ${esc(window.window[1])}) · 24fps` : '全片帧坐标暂不可计算'} · 不裁参考源。</p>
+            <ul>${window.decisions.map(row=>`<li>${esc(ctx.assets().get(row.asset_id)?.name||row.asset_id)} · ${esc(roleNames[row.role]||row.role)} · ${esc(states[row.state]||row.state)}${row.effective_slot?` · ${esc(row.effective_slot)}`:''}</li>`).join('')}</ul>
+            ${window.delivery_audio_asset_id ? '<p>交付原音仍单独使用所选录音，不受参考范围影响。</p>' : ''}
+            <button data-service="reference-scope">修改生效范围</button></details>` : "";
+        showDialog("当前镜头编译预检", `<p data-preflight-status role="status">${latest.ready ? "项目与素材检查通过" : "请先解决当前镜头的问题"} · 不代表依赖、GPU 或画质已验收。</p>${geometry}${issues ? `<ul class="w-preflight-issues">${issues}</ul>` : ""}${warnings ? `<details open><summary>提醒（不等于禁止生成）</summary><ul>${warnings}</ul></details>` : ""}${inputs}${scopeInputs}${castSummary(shot)}${currentInputs}<p>其他镜头的未完成草稿不会阻止当前镜头。</p><details><summary>技术详情与原始报告</summary><pre>${esc(JSON.stringify({ errors: latest.errors, warnings: latest.warnings, current_shot: shot, compilation_sha256: latest.compilation_sha256 }, null, 2))}</pre></details>`);
         notify(latest.ready ? "当前镜头预检通过，可生成这一镜。" : "当前镜头预检未通过，素材和草稿仍保留。");
         return latest;
     }
+    function assertCast(p,report,ids){
+        if(p.doc.shots.some(s=>ids.includes(s.id)&&s.castBindings?.length)&&report.extensions?.cast_v1!==1)
+            throw Error('当前 Core 还不能读取角色绑定，请重启更新后的 Core 再试。');
+    }
+    const castFields={face:'人物脸',wardrobe:'服装',prop:'道具',voice:'声音'};
+    function castSummary(shot){
+        const cast=shot.cast;
+        if(!cast?.cards?.length)return '';
+        const cards=cast.cards.map(c=>{
+            const assigned=Object.entries(c.slots).map(([k,r])=>esc(castFields[k])+'：'+
+                esc(ctx.assets().get(r.asset_id)?.name||'未重连')+' · '+esc(r.state==='voice_only'?'旁白不送图':r.native.join(' / ')||'未生效')+
+                (r.source==='shared'?'（共享）':'')).join('；');
+            return `<li><b>${esc(c.name)}</b> · ${c.appearance==='voice_only'?'仅旁白':'出镜'}<br>${assigned||'未绑定素材'}</li>`;
+        }).join('');
+        const stacks=Object.entries(cast.lora_config).flatMap(([key,rows])=>rows.map(r=>
+            (key==='low_loras'?'一采':key==='high_loras'?'二采':'单采')+' · '+r.name+' × '+r.strength+' ['+r.start+', '+r.end+']'));
+        const anchors=cast.anchors.map(row=>({first_frame:'首帧',middle_keyframe:'中间帧',last_frame:'尾帧'})[row.role]+' '+row.native);
+        return `<details open data-cast-summary><summary>本镜角色与实际输入</summary><ul>${cards}</ul>
+            <p>画面锚点：${esc(anchors.join(' / ')||'无')}（不是剪点）</p>
+            <p>${cast.lora_source==='shot'?'本镜设置':'继承全片'} · 内容 LoRA 作用于整镜，不隔离角色：${esc(stacks.join('；')||'未指定内容 LoRA')}</p></details>`;
+    }
+    function openCast(){
+        const target=ctx.doc().shots.find(s=>s.id===ctx.current());
+        const origin=contextToken(), initial=stableJSON(envelope()), dialog=$('[data-dialog]');
+        showDialog('本镜角色 · '+target.name,`<p>选择角色用到的图片和声音。仅旁白会停用该角色的图，但不会改写文案、替换驱动录音或保证画面无人。声音作为参考，最终原声仍由声音设置决定。</p>
+            <form data-cast-form><div data-cast-list></div><div class="o-row">
+            <button type="button" data-cast-add>＋ 角色</button><button type="button" data-cast-preview>预览编号与提示词</button>
+            <button type="submit">应用到本镜</button></div><div data-cast-note role="status"></div></form>`);
+        const form=$('[data-cast-form]'), list=$('[data-cast-list]'), note=$('[data-cast-note]');
+        let sequence=0;
+        const current=()=>dialog.open&&form.isConnected&&contextToken()===origin&&initial===stableJSON(envelope())&&ctx.doc().shots.includes(target);
+        const invalidate=()=>{sequence++;note.replaceChildren();};
+        function add(card={}){
+            const box=document.createElement('fieldset');box.dataset.castCard='';
+            box.innerHTML=`<div class="o-row"><label>角色名 <input data-cast="name" required placeholder="如：小林"></label>
+              <select aria-label="出镜方式" data-cast="appearance"><option value="on_camera">出镜</option><option value="voice_only">仅旁白</option></select>
+              <button type="button" data-cast-remove>移除角色</button></div><div class="o-grid"></div>`;
+            box.querySelector('input').value=card.name||'';
+            box.querySelector('select').value=card.appearance||'on_camera';
+            for(const [key,title] of Object.entries(castFields)){
+                const label=document.createElement('label'), choice=document.createElement('select');
+                choice.dataset.cast=key;label.textContent=title+' ';
+                choice.append(new Option('不绑定',''));
+                for(const [aid,asset] of ctx.assets())if(asset.kind===(key==='voice'?'audio':'image'))
+                    choice.append(new Option(asset.name+' · '+aid.slice(0,8),aid));
+                if(card[key]&&![...choice.options].some(o=>o.value===card[key]))choice.append(new Option('待重连 · '+card[key].slice(0,8),card[key]));
+                choice.value=card[key]||'';label.append(choice);box.querySelector('.o-grid').append(label);
+            }
+            box.querySelector('[data-cast-remove]').onclick=()=>{box.remove();invalidate();};
+            list.append(box);invalidate();
+        }
+        for(const c of target.castBindings||[])add(c);
+        if(!target.castBindings?.length)add();
+        form.oninput=invalidate;
+        form.querySelector('[data-cast-add]').onclick=()=>add();
+        async function apply(save){
+            if(!current())throw Error('草稿已改变，请重新打开角色设置。');
+            const seq=++sequence, p=envelope(),s=p.doc.shots.find(row=>row.id===p.current);
+            const before=[s.prompt,s.simplePrompt,p.doc.global,...(s.events||[]).map(e=>e.text)]
+                .some(text=>/<(Picture|Audio|Video) [0-9]+>/.test(text))?structuredClone(p):null;
+            const cards=[...list.children].map(box=>Object.fromEntries([...box.querySelectorAll('[data-cast]')].map(el=>[el.dataset.cast,el.value.trim()||null])));
+            if(cards.length)s.castBindings=cards;else delete s.castBindings;
+            const old=p.aliasMaps[s.id], next=Object.fromEntries([...ctx.tokenMap(s)].map(([aid,alias])=>[alias,aid]));
+            for(const text of [s.prompt,s.simplePrompt,p.doc.global,...(s.events||[]).map(e=>e.text)])
+                for(const tag of String(text||'').match(/@(image|audio|video)\d+\b/g)||[])
+                    if(old[tag]&&old[tag]!==next[tag])throw Error('角色变更会改变 '+tag+' 的对象，请先保留对应素材到本镜素材栏，或修改引用。');
+            p.aliasMaps[s.id]=next;
+            note.textContent='核对实际素材编号中…';
+            let report;
+            try{
+                report=await request('compile',{project:p,shot_id:s.id});
+                if(before&&seq===sequence&&current()){
+                    const prior=await request('compile',{project:before,shot_id:s.id});
+                    const mapped=r=>r.shots.find(a=>a.id===s.id)?.literal_slots||{};
+                    const nextSlots=mapped(report);
+                    for(const [tag,aid] of Object.entries(mapped(prior)))
+                        if(nextSlots[tag]!==aid)throw Error('角色变更会改变 '+tag+' 的对象，请先保留对应素材到本镜素材栏，或修改引用。');
+                }
+            }
+            catch(error){if(seq===sequence&&current())throw error;return;}
+            if(seq!==sequence||!current())return;
+            assertCast(p,report,[s.id]);
+            const shot=report.shots.find(a=>a.id===s.id);
+            note.innerHTML=castSummary(shot)+'<p>普通提示词（编译预览，不改原文）</p><pre style="white-space:pre-wrap">'+esc(shot.prompt)+'</pre>'+
+                [...(report.errors||[]),...(report.warnings||[])].map(row=>'<p>'+esc(row.message)+'</p>').join('');
+            if(!save||!report.ready)return;
+            ctx.checkpoint();
+            if(cards.length)target.castBindings=cards;else delete target.castBindings;
+            target.rev=(target.rev||0)+1;
+            editEpoch++;ctx.render();draft();dialog.close();notify('本镜角色已应用，可撤销；未生成。');
+        }
+        const run=save=>apply(save).catch(e=>{note.textContent=e.message;});
+        form.querySelector('[data-cast-preview]').onclick=()=>run(false);
+        form.onsubmit=e=>{e.preventDefault();run(true);};
+    }
+    function openReferenceScope() {
+        const doc = ctx.doc(), token = contextToken();
+        const activeIds = new Set(doc.sharedRefs || []);
+        const boardCells = new Map((doc.referenceBoards || []).flatMap(board=>board.cells.map(cell=>[cell.id,cell.asset_id])));
+        for (const shot of doc.shots) {
+            if (shot.mode !== 'text') for (const id of shot.refs || []) activeIds.add(id);
+            for (const id of Object.values(shot.referenceBoardCells || {})) if (boardCells.has(id)) activeIds.add(boardCells.get(id));
+        }
+        const rules = new Map((doc.referenceScope || []).map(row=>[row.asset_id,row]));
+        const ids = [...new Set([...activeIds,...rules.keys()])];
+        const scopeJSON = stableJSON(doc.referenceScope || []);
+        let cursor = 0;
+        const shotRows = doc.shots.map((s,i)=>{
+            const seconds = shotDuration(s);
+            const end = cursor === null ? NaN : cursor + Math.ceil(seconds*24);
+            const span = Number.isSafeInteger(end) && end>cursor ? `[${cursor}, ${end})` : '待修正镜头时长';
+            cursor = span.startsWith('[') ? end : null;
+            return {id:s.id,name:s.name,span,index:i+1};
+        });
+        const kindNames = {image:'图',video:'视频',audio:'音频'};
+        const options = ids.map(id=>{const a=ctx.assets().get(id)||{};return `<option value="${esc(id)}">${esc(a.name || '已移除素材')} · ${esc(kindNames[a.kind] || '参考')} · ${esc(id.slice(0,8))}${rules.has(id)?' · 已设范围':''}</option>`;}).join('');
+        showDialog('参考生效范围', `<p>只限制已用为参考的素材，不设置新用途。按镜头或全片帧区间选；只在完整镜头生效，不能在单次采样中途切换。视频伴音默认随视频，可按镜关闭。不会静音驱动录音或最终原声。</p>
+            ${options ? `<form data-ref-scope-form><label>素材 <select data-ref-scope-asset>${options}</select></label>
+            <label>生效方式 <select data-ref-scope-mode><option value="all">不限范围（默认）</option><option value="shots">只在指定镜头</option><option value="frames">按全片帧区间</option></select></label>
+            <fieldset data-ref-scope-shots hidden><legend>选择镜头</legend><div class="o-grid">${shotRows.map(row=>`<label><input type="checkbox" data-ref-scope-shot="${esc(row.id)}"> 第 ${row.index} 镜 ${esc(row.name)} · ${esc(row.span)}</label>`).join('')}</div></fieldset>
+            <div data-ref-scope-frame-box hidden><label>全片帧区间（24 fps，每行一段，含开始不含结束）<textarea rows="4" data-ref-scope-frames placeholder="0-96&#10;192-288"></textarea></label>
+            <details><summary>查看各镜帧边界</summary><ol>${shotRows.map(row=>`<li>${esc(row.name)} · ${esc(row.span)}</li>`).join('')}</ol></details></div>
+            <fieldset hidden data-ref-audio-box><legend>参考视频伴音 · 勾选的镜头才使用（画面范围不变）</legend>
+                <div class="o-grid">${shotRows.map(row=>'<label><input type="checkbox" data-ref-audio-shot="'+esc(row.id)+'"> 第 '+row.index+' 镜 '+esc(row.name)+'</label>').join('')}</div>
+            </fieldset>
+            <p data-ref-scope-note role="status"></p><button type="submit">应用范围</button> <small>先应用再切换素材；应用后可撤销，不提交生成。</small></form>`
+            : '<p>暂无已分配的参考素材。先在镜头素材或参考板里分配用途。</p>'}`);
+        const form = $('[data-ref-scope-form]');
+        if (!form) return;
+        const input = form.querySelector('[data-ref-scope-asset]'), mode = form.querySelector('[data-ref-scope-mode]');
+        const frames = form.querySelector('[data-ref-scope-frames]'), note = form.querySelector('[data-ref-scope-note]');
+        const checks = [...form.querySelectorAll('[data-ref-scope-shot]')];
+        const soundBox = form.querySelector('[data-ref-audio-box]');
+        const sounds = [...soundBox.querySelectorAll('[data-ref-audio-shot]')];
+        function display() {
+            form.querySelector('[data-ref-scope-shots]').hidden = mode.value !== 'shots';
+            form.querySelector('[data-ref-scope-frame-box]').hidden = mode.value !== 'frames';
+        }
+        function loadRule() {
+            const row = rules.get(input.value);
+            const asset = ctx.assets().get(input.value);
+            soundBox.hidden = asset?.kind !== 'video' || !asset.has_audio;
+            for (const el of sounds) el.checked = !row?.mute_audio_shots?.includes(el.dataset.refAudioShot);
+            mode.value = row?.shot_ids ? 'shots' : row?.ranges ? 'frames' : 'all';
+            frames.value = (row?.ranges || []).map(([a,b])=>`${a}-${b}`).join('\n');
+            for (const item of checks) item.checked = !!row?.shot_ids?.includes(item.dataset.refScopeShot);
+            note.textContent = !activeIds.has(input.value) ? '此素材目前未分配参考用途；可清除旧规则，不会删素材。'
+                : row?.shot_ids?.some(id=>!shotRows.some(shot=>shot.id===id)) ? '有镜头已移除，请确认剩余镜头后重新应用。' : '';
+            display();
+        }
+        input.onchange = loadRule;
+        mode.onchange = display;
+        loadRule();
+        form.onsubmit = event=>{
+            event.preventDefault();
+            try {
+                if (token !== contextToken() || ctx.doc() !== doc || stableJSON(doc.referenceScope || []) !== scopeJSON
+                    || !form.isConnected || !$('[data-dialog]').open) throw Error('项目已改变，请重开参考范围再应用。');
+                let row = null;
+                if (mode.value === 'shots') {
+                    const shot_ids=checks.filter(item=>item.checked).map(item=>item.dataset.refScopeShot);
+                    if (!shot_ids.length) throw Error('请选择至少一个镜头；清除规则请改为“不限范围”。');
+                    row = {asset_id:input.value,shot_ids};
+                } else if (mode.value === 'frames') {
+                    const ranges=frames.value.trim().split(/[\n,，;；]+/).map(value=>{
+                        const hit = value.trim().match(/^(\d+)\s*[-–]\s*(\d+)$/);
+                        const span = hit ? [Number(hit[1]),Number(hit[2])] : [];
+                        if (span.length!==2 || !span.every(Number.isSafeInteger) || span[0]>=span[1])
+                            throw Error('请输入有效整数区间，例如 0-96（结束大于开始，末帧不含）。');
+                        return span;
+                    });
+                    row = {asset_id:input.value,ranges};
+                }
+                const muted = soundBox.hidden ? [] : sounds.filter(el=>!el.checked).map(el=>el.dataset.refAudioShot);
+                if (muted.length) row = {...(row || {asset_id:input.value}),mute_audio_shots:muted};
+                const next = (doc.referenceScope || []).filter(previous=>previous.asset_id!==input.value);
+                if (row) next.push(row);
+                ctx.checkpoint();
+                if (next.length) doc.referenceScope = next; else delete doc.referenceScope;
+                editEpoch++;
+                ctx.render(); draft();
+                $('[data-dialog]').close();
+                notify('参考范围已写入草稿，可撤销；运行前请查看编译预检。');
+            } catch (error) { note.textContent = error.message; }
+        };
+    }
     function viewURL(item) {
         if (!item || !item.filename) return "";
-        const url = new URL("/view", location.origin);
+        const url = directorViewEndpoint(location.href);
         url.searchParams.set("filename", item.filename);
         url.searchParams.set("type", item.type || "output");
         if (item.subfolder) url.searchParams.set("subfolder", item.subfolder);
@@ -565,10 +970,12 @@ export function makeDirectorServices(ctx) {
         return url.href;
     }
     async function watchJob(promptId, recipe, shotId, owner) {
+        if (leaving) return "detached";
         if (stopWatchingJob) stopWatchingJob();
         let timer = null;
         let unknownPolls = 0;
-        let lastPollError = null;
+        let lastPollError = null, failures = 0, nextRead = 0, querying = false;
+        const controller = new AbortController();
         let resolveCompletion;
         const completion = new Promise(resolve => { resolveCompletion = resolve; });
         activeJobId = promptId;
@@ -576,16 +983,18 @@ export function makeDirectorServices(ctx) {
         $("[data-service=\"job-status\"]").hidden = false;
         rememberJob(promptId, recipe, shotId, owner);
         showActiveJob(false);
-        const finish = (state = "cancelled") => { if (timer) clearInterval(timer); timer = null; if (stopWatchingJob === finish) { stopWatchingJob = null; $("[data-service=\"job-status\"]").hidden = true; } resolveCompletion(state); };
+        const finish = (state = "cancelled") => { controller.abort(); if (timer) clearInterval(timer); timer = null; if (stopWatchingJob === finish) { stopWatchingJob = null; $("[data-service=\"job-status\"]").hidden = true; } resolveCompletion(state); };
         stopWatchingJob = finish;
-        const poll = async () => {
+        const poll = async (manual = false) => {
+            if (querying || stopWatchingJob !== finish || (!manual && Date.now() < nextRead)) return;
+            querying = true;
             try {
-                const data = await request("jobs/" + encodeURIComponent(promptId));
+                const data = await request("jobs/" + encodeURIComponent(promptId),undefined,'GET',controller.signal);
                 if (activeJobId !== promptId || stopWatchingJob !== finish) return;
                 if (data.prompt_id !== undefined && data.prompt_id !== promptId) {
                     throw Error("Core 返回了另一任务的状态，未采用这次响应");
                 }
-                lastPollError = null;
+                lastPollError = null; failures = nextRead = 0;
                 const state = $("[data-job-state]");
                 if (data.state === "unknown") {
                     unknownPolls += 1;
@@ -616,6 +1025,7 @@ export function makeDirectorServices(ctx) {
                 if (state && !["success", "error", "cancelled"].includes(data.state)) {
                     const progress = data.progress?.fraction == null ? "" : ` · ${Math.round(data.progress.fraction * 100)}%`;
                     state.textContent = "Core 状态：" + directorTaskLabel(data.state) + progress + " · 任务 ID " + promptId;
+                    if (activeBatch) setBatchProgress(batchLabel + " · " + directorTaskLabel(data.state) + progress);
                 }
                 if (["success", "error", "cancelled"].includes(data.state)) {
                     finish(data.state);
@@ -664,7 +1074,7 @@ export function makeDirectorServices(ctx) {
                 }
             } catch (error) {
                 // A transient browser/Core disconnect must not resubmit the job.
-                if (activeJobId !== promptId) return;
+                if (activeJobId !== promptId || stopWatchingJob !== finish) return;
                 if (error.status === 404) {
                     finish("unknown");
                     activeJobId = null;
@@ -674,10 +1084,15 @@ export function makeDirectorServices(ctx) {
                 }
                 if(lastPollError!==error.message)notify("生成状态暂时无法读取，任务不会重复提交：" + error.message);
                 lastPollError=error.message;
-            }
+                const delay = Math.min(15000, 1500 * (2 ** Math.min(4, failures++)));
+                nextRead = failures > 1 ? Date.now() + delay : 0;
+                const state = $("[data-job-state]");
+                if(state)state.textContent='状态读取失败，约 '+Math.ceil(delay/1000)+' 秒后重试；点「查看进度」可立即核对。';
+            } finally { querying = false; }
         };
+        finish.refresh = () => poll(true);
         timer = setInterval(poll, 1500);
-        await poll();
+        void poll();
         return completion;
     }
     async function generate(variation = false, takeOperation = null) {
@@ -712,7 +1127,16 @@ export function makeDirectorServices(ctx) {
             throw Error('请选择本镜有已验证潜空间的一采试镜；未提交任务。');
         return generate(false, {kind:'promote_preview',request_id:record.request_id});
     }
-    async function loadModels() { return request("models"); }
+    async function loadModels() {
+        try {
+            const models = await request("models");
+            if (embedded) parent.postMessage({type:'t8-director:core',connected:true},location.origin);
+            return models;
+        } catch(error) {
+            if (embedded) parent.postMessage({type:'t8-director:core',connected:false},location.origin);
+            throw error;
+        }
+    }
     async function prepareBundle(includeResults=true,includeRadar=false) {
         const project=envelope(),context=contextToken(),snapshot=JSON.stringify(project);
         const result=await request('bundles/prepare',{project,include_results:includeResults,include_radar:includeRadar});
@@ -777,15 +1201,15 @@ export function makeDirectorServices(ctx) {
         return `films/${encodeURIComponent(projectId)}/${encodeURIComponent(film.id)}/mix/${encodeURIComponent(analysisId)}`;
     }
     const filmMix={
-        async prepare(film,dialogue,music){
+        async prepare(film,dialogue,music,metrics){
             const input=envelope(),snapshot=JSON.stringify(input),origin=contextToken(),analysisId=id();
-            const result=await request(mixPath(film,analysisId),{project:input,film_sha256:film.sha256,dialogue_asset:dialogue,music_asset:music});
+            const result=await request(mixPath(film,analysisId),{project:input,film_sha256:film.sha256,dialogue_asset:dialogue,music_asset:music},"POST",metrics?.signal,metrics);
             if(origin!==contextToken()||snapshot!==JSON.stringify(envelope())||result.id!==analysisId||result.film_sha256!==film.sha256)throw Error('工程或固定成片变化，未采用旧波形。');
             return result;
         },
-        async render(film,analysis,recipe,solo){
+        async render(film,analysis,recipe,solo,metrics){
             const origin=contextToken(),renderId=id(),path=mixPath(film,analysis.id)+'/renders/'+encodeURIComponent(renderId);
-            const result=await request(path,{analysis_sha256:analysis.sha256,recipe,solo});
+            const result=await request(path,{analysis_sha256:analysis.sha256,recipe,solo},"POST",metrics?.signal,metrics);
             if(origin!==contextToken()||result.id!==renderId||result.analysis_sha256!==analysis.sha256||result.film_sha256!==film.sha256)throw Error('工程或固定成片变化，未采用旧试听。');
             return {...result,url:new URL(path+'/wav',base).href};
         },
@@ -811,7 +1235,7 @@ export function makeDirectorServices(ctx) {
         if(context!==contextToken()||shotId!==ctx.current()||snapshot!==JSON.stringify(envelope()))return null;
         const failed=films.find(film=>!film.ready);
         if(failed)throw Error((failed.errors||[]).map(error=>error.message).join('；')||'无法固定对比媒体');
-        return films.map(film=>film.entries[0]);
+        return films.map(film=>({...film.entries[0],comparison_project_id:original.id}));
     }
     async function prepareFrame(key) {
         const project=envelope(),context=contextToken(),snapshot=JSON.stringify(project),shotId=ctx.current();
@@ -971,8 +1395,14 @@ export function makeDirectorServices(ctx) {
     async function showVersion(record) {
         const sequence = ++versionRequest;
         versionCopy=null;
+        conversionVersionDialog=null;
         if (record?.origin === 'external') {
-            showDialog('外部成片版本', `<p>外部导入 · 不可精确重采样。来源类别只是人工标签，不证明模型、seed或采样祖先；仍可播放、采用、编辑范围与取帧。</p><pre>${esc(JSON.stringify({take_id:record.external_take_id,media_sha256:record.media_sha256,provenance_category:record.provenance_category,media:record.media,source_timing:record.source_timing,decoded_clock:record.decoded_clock},null,2))}</pre>`);
+            const conversion=record.conversion;
+            const link=`external-takes/${encodeURIComponent(projectId)}/${encodeURIComponent(record.external_take_id)}`;
+            const adopted=ctx.doc().shots.some(shot=>shot.adoptedResultId==='external:'+record.external_take_id);
+            const info=conversion?`<p><strong>衍生转换件</strong> · ${conversion.byte_copy?'原字节复制':'按所选时钟另存'} · ${esc(conversion.settings.fps)} fps · ${esc(conversion.output_depth)} 位</p><p>重复 ${esc(conversion.duplicated_frames)} 帧；未使用 ${esc(conversion.dropped_source_frames)} 个源帧。原素材保持不变。</p><a href="${esc(new URL(link+'/frame-map',base).href)}" download>保存源帧映射</a> ${adopted?'<p>请先更换当前采用版本，再撤回此件。</p>':'<button data-service="withdraw-external-conversion">撤回转换件</button>'}`:'';
+            showDialog('外部成片版本', `<p>外部导入 · 不可精确重采样。来源类别只是人工标签，不证明模型、seed或采样祖先；仍可播放、采用、编辑范围与取帧。</p>${info}<details><summary>来源和时钟详情</summary><pre>${esc(JSON.stringify({take_id:record.external_take_id,media_sha256:record.media_sha256,provenance_category:record.provenance_category,media:record.media,source_timing:record.source_timing,decoded_clock:record.decoded_clock,...(conversion?{conversion}:{})},null,2))}</pre></details>`);
+            if(conversion&&!adopted) conversionVersionDialog={context:contextToken(),sequence,link,project:projectId,receipt_sha256:record.receipt_sha256,button:$('[data-service="withdraw-external-conversion"]')};
             return;
         }
         if (!record?.snapshot_available || !record.request_id) {
@@ -1003,28 +1433,148 @@ export function makeDirectorServices(ctx) {
         if(!pending){try{pending=JSON.parse(storageRead('sessionStorage',key)||'null');}catch{throw Error('原外片登记缓存损坏，请先在版本列表核对，不会自动另起请求');}}
         if(pending&&(pending.input?.project?.id!==projectId||pending.input?.shot_id!==shotId||pending.input?.asset_id!==assetId||typeof pending.input?.take_id!=='string'))throw Error('原外片登记身份不一致，请先核对版本列表');
         externalTakeDialog={context:contextToken(),snapshot:JSON.stringify(project),project,shotId,assetId,key,pending};
-        showDialog('登记外部成片版本', `<p>仅将「${esc(asset.name)}」的完整原片登记到当前镜头版本列表。先保存项目；不会生成、采用、裁改原片或虚构模型/seed，来源类别只是人工标签。</p>${pending?'<p>上次响应未确认：以下保留原请求，点击重试；当前新编辑不会覆盖原请求。</p>':''}<label>版本名称<input data-external-label maxlength="200" required value="${esc(pending?.input?.label||asset.name.slice(0,200))}" ${pending?'disabled':''}></label><label>来源类别<select data-external-category ${pending?'disabled':''}>${[['external','外部原片'],['local_mux','本地音画合成'],['upscaled','后期放大'],['repaired','后期修复']].map(([value,label])=>`<option value="${value}" ${(pending?.input?.provenance_category||'external')===value?'selected':''}>${label}</option>`).join('')}</select></label><p>实测完整视频/音轨/PTS。变帧率、含多个音轨或缺少时钟时会拒绝，不静默转换；登记后仍须手动采用。非24fps或非零起点的导出另需明确处理。</p><button data-service="register-external-take">${pending?'重试原登记请求':'确认登记为外片版本'}</button>`);
+        showDialog('登记外部成片版本', `<p>仅将「${esc(asset.name)}」的完整原片登记到当前镜头版本列表。先保存项目；不会生成、采用、裁改原片或虚构模型/seed，来源类别只是人工标签。</p>${pending?'<p>上次响应未确认：以下保留原请求，点击重试；当前新编辑不会覆盖原请求。</p>':''}<label>版本名称<input data-external-label maxlength="200" required value="${esc(pending?.input?.label||asset.name.slice(0,200))}" ${pending?'disabled':''}></label><label>来源类别<select data-external-category ${pending?'disabled':''}>${[['external','外部原片'],['local_mux','本地音画合成'],['upscaled','后期放大'],['repaired','后期修复']].map(([value,label])=>`<option value="${value}" ${(pending?.input?.provenance_category||'external')===value?'selected':''}>${label}</option>`).join('')}</select></label><p>实测完整视频/音轨/PTS。变帧率、含多个音轨或缺少时钟时会拒绝，不静默转换；登记后仍须手动采用。非24fps或非零起点的导出另需明确处理。</p><button data-service="register-external-take">${pending?'重试原登记请求':'确认登记为外片版本'}</button>${pending?'':' <button data-service="preview-external-conversion">预览并另存转换件</button><div data-normalize-panel aria-live="polite"></div>'}`);
         externalTakeDialog.labelElement=$('[data-external-label]');
         externalTakeDialog.categoryElement=$('[data-external-category]');
     }
-    async function registerExternalTake() {
+    function externalTakeCurrent(ticket) {
+        return ticket&&ticket===externalTakeDialog&&ticket.context===contextToken()&&ticket.shotId===ctx.current()&&
+            $('[data-dialog]').open&&ticket.labelElement===$('[data-external-label]')&&ticket.categoryElement===$('[data-external-category]');
+    }
+    async function previewExternalConversion(videoIndex = null) {
+        const ticket=externalTakeDialog;
+        if(!externalTakeCurrent(ticket)||ticket.pending)throw Error('转换窗口已过时，请重新打开');
+        if(ticket.snapshot!==JSON.stringify(envelope()))throw Error('请先保存当前工程，再从视频素材预览转换');
+        const panel=$('[data-normalize-panel]');
+        panel.textContent='正在读取原片的实际画轨、音轨与逐帧时间…';
+        const epoch = ticket.previewEpoch = (ticket.previewEpoch || 0) + 1;
+        try {
+            ticket.preview = null;
+            const p=await request('external-takes/conversion-preview',{project_id:ticket.project.id,asset_id:ticket.assetId,
+                ...(videoIndex === null ? {} : {video_index:videoIndex})});
+            if(!externalTakeCurrent(ticket)||epoch!==ticket.previewEpoch||panel!==$('[data-normalize-panel]'))return;
+            const asset=ticket.project.assets.find(row=>row.id===ticket.assetId);
+            if(!p||p.source_sha256!==asset?.sha256||!/^[a-f0-9]{64}$/.test(p.preview_sha256||'')||!Array.isArray(p.audio_tracks))
+                throw Error('源素材与预览身份不符，未创建转换件');
+            ticket.preview=p;
+            const first=p.first_time,flags=[p.variable_rate?'变帧率':'固定帧率',p.rotation_degrees?`显示旋转 ${p.rotation_degrees}°`:'无显示旋转',p.sar?.num!==p.sar?.den?'非方形像素':'方形像素'];
+            panel.innerHTML=`<p><strong>转换预览：</strong>${esc(p.width)} × ${esc(p.height)} · ${esc(p.bit_depth)} 位 · ${esc(flags.join(' / '))} · ${esc(p.frames)} 帧 · 首帧 ${esc(first.num)}/${esc(first.den)} 秒</p>
+                <p>只写新的衍生件，可稍后撤回。帧可能重复或丢弃，会保存实际映射；选定音轨对齐画面起点、补缺／截尾并重新封装为 AAC。已经匹配的普通 24 fps MP4 可保留原字节。</p>
+                ${p.bit_depth===10?'<p class="o-warn">另存保留 10 位色彩。部分浏览器无法播放 10 位 H.264；遇到这种情况请下载用本地播放器查看原精度，整片标准导出仍是 8 位。</p>':''}
+                ${p.video_tracks?.length ? `<label>主画轨<select required data-normalize-video>
+                    <option value="">请选择画轨，切换后重新检测帧时钟</option>
+                    ${p.video_tracks.map(t=>`<option value="${esc(t.index)}" ${videoIndex===t.index?'selected':''}>轨道 ${esc(t.index)} · ${esc(t.width)}×${esc(t.height)} · ${esc(t.title||t.codec||'')}</option>`).join('')}
+                </select></label>` : ''}
+                <label>目标固定帧率<select data-normalize-fps><option value="24">24 fps（与标准整片兼容）</option><option value="48">48 fps</option><option value="72">72 fps</option></select></label>
+                <label>显示方向<select data-normalize-rotation required>${p.rotation_degrees?'<option value="">请选择方向</option>':''}<option value="apply">按相机显示方向</option><option value="ignore">保留编码画面的方向</option></select></label>
+                <label>唯一交付音轨<select data-normalize-audio required>${p.audio_tracks.length?'<option value="">请选择音轨</option>':''}<option value="silent">不带音轨</option>${p.audio_tracks.map(t=>`<option value="${esc(t.index)}">轨道 ${esc(t.index)} · ${esc(t.language||'语言未标')} ${esc(t.title||'')} · ${esc(t.channels)} 声道</option>`).join('')}</select></label>
+                <div data-mix-box hidden>
+                    <label>多声道处理<select data-mix-mode>
+                        <option value="original">保留原声道</option>
+                        <option value="stereo">下混为立体声，保留中置对白</option>
+                    </select></label>
+                    <label hidden data-layout-box>原片布局未标明，请根据原片选择<select data-layout></select></label>
+                    <small data-mix-status></small>
+                </div>
+                <p><button data-service="copy-normalized-reference">另存为本镜参考素材</button> <button data-service="register-normalized-take">确认另存并登记为新版</button></p>
+                <small>参考副本可单独试听、设为参考，不替换已有引用，不创建成片版本。多声道参考请选下混或静音。</small>`;
+            const video = panel.querySelector('[data-normalize-video]');
+            if (video) video.onchange = () => {
+                if (video.value) previewExternalConversion(Number(video.value)).catch(e=>notify(e.message));
+            };
+            const audio = panel.querySelector('[data-normalize-audio]');
+            const mode = panel.querySelector('[data-mix-mode]'), layout = panel.querySelector('[data-layout]');
+            const layouts = {3:['3.0'],4:['4.0','quad'],5:['5.0','5.0(side)'],6:['5.1','5.1(side)'],7:['7.0'],8:['7.1']};
+            const refresh = () => {
+                const track = p.audio_tracks.find(t=>String(t.index)===audio.value);
+                const multi = track?.channels > 2;
+                const choices = layouts[track?.channels] || [];
+                const unknown = !track?.layout || track.layout==='unknown';
+                panel.querySelector('[data-mix-box]').hidden=!multi;
+                mode.options[1].disabled = !choices.length || (!unknown && !choices.includes(track.layout));
+                if(!multi || mode.options[1].disabled) mode.value='original';
+                layout.required = multi && unknown && mode.value==='stereo';
+                panel.querySelector('[data-layout-box]').hidden=!layout.required;
+                layout.replaceChildren(new Option('请选择，不自动猜测',''),...choices.map(v=>new Option(v,v)));
+                panel.querySelector('[data-mix-status]').textContent = '原始布局：'+(track?.layout||'未标明')+'。原片不变。';
+            };
+            audio.onchange=()=>{ mode.value='original'; refresh(); };
+            mode.onchange=refresh;
+            refresh();
+        }catch(error){
+            if(!externalTakeCurrent(ticket)||epoch!==ticket.previewEpoch||panel!==$('[data-normalize-panel]'))return;
+            panel.textContent='未取得转换预览：'+error.message;
+            throw error;
+        }
+    }
+    async function withdrawExternalConversion(button) {
+        const ticket=conversionVersionDialog;
+        const dialog=$('[data-dialog]');
+        if(!ticket||ticket.button!==button||!dialog.open||ticket.context!==contextToken()||ticket.sequence!==versionRequest)
+            throw Error('当前不是可撤回的转换件');
+        const result=await request(ticket.link+'/withdraw',{receipt_sha256:ticket.receipt_sha256});
+        if(result?.withdrawn!==true||result.files_deleted!==false)throw Error('撤回结果未确认，请刷新版本列表');
+        if(ticket!==conversionVersionDialog||ticket.context!==contextToken()||!dialog.open||ticket.button!==$('[data-service="withdraw-external-conversion"]'))return;
+        dialog.close();conversionVersionDialog=null;
+        await loadResults(ticket.project,false);
+        notify('已撤回此转换件；原片、映射与已保存的文件未删除。');
+    }
+    async function registerExternalTake(convert = false, reference = false) {
         const ticket=externalTakeDialog;
         if(!ticket||ticket.context!==contextToken()||ticket.shotId!==ctx.current()||!$('[data-dialog]').open||ticket.labelElement!==$('[data-external-label]')||ticket.categoryElement!==$('[data-external-category]'))throw Error('登记窗口已过时，请重新打开');
         if(!ticket.pending&&ticket.snapshot!==JSON.stringify(envelope()))throw Error('草稿已改变，保留当前编辑，请关闭后重新登记');
-        const label=$('[data-external-label]');if(!label.reportValidity())return;
+        const label=$('[data-external-label]');if(!reference&&!label.reportValidity())return;
+        if(reference&&ticket.pending)throw Error('请先核对上次外片登记结果');
         let pending=ticket.pending;
-        if(!pending){pending={input:{project:structuredClone(ticket.project),shot_id:ticket.shotId,asset_id:ticket.assetId,take_id:id(),label:label.value,provenance_category:$('[data-external-category]').value}};ticket.pending=pending;}
+        if(!pending){
+            let conversion=null;
+            if(convert){
+                const fps=$('[data-normalize-fps]'),rotation=$('[data-normalize-rotation]'),audio=$('[data-normalize-audio]');
+                if(!ticket.preview||!fps||!rotation||!audio)throw Error('先读取实拍转换预览');
+                const video=$('[data-normalize-video]'), mode=$('[data-mix-mode]'), layout=$('[data-layout]');
+                if((video&&!video.reportValidity())||!rotation.reportValidity()||!audio.reportValidity()||
+                    (layout?.required&&!layout.reportValidity()))return;
+                conversion={source_sha256:ticket.preview.source_sha256,preview_sha256:ticket.preview.preview_sha256,
+                    fps:Number(fps.value),rotation:rotation.value,audio_index:audio.value==='silent'?null:Number(audio.value),
+                    ...(video?{video_index:Number(video.value)}:{}),
+                    ...(mode?.value==='stereo'?{mix_stereo:true}:{}),
+                    ...(layout?.required?{input_layout:layout.value}:{})};
+            }
+            if (reference) {
+                const copy = await request('external-takes/conversion-reference',
+                    {project_id:ticket.project.id,asset_id:ticket.assetId,conversion});
+                if (!externalTakeCurrent(ticket) || ticket.snapshot!==JSON.stringify(envelope())) {
+                    notify('已生成参考副本，当前镜头有变化，未覆盖草稿。使用相同选择可再次取回。');
+                    return;
+                }
+                if (!copy?.id || copy.kind!=='video'||!copy.sha256) throw Error('参考副本未能核实');
+                const shot=ctx.doc().shots.find(s=>s.id===ticket.shotId);
+                ctx.checkpoint();
+                ctx.assets().set(copy.id,materialize(copy));
+                if(!shot.tray.includes(copy.id))shot.tray.push(copy.id);
+                shot.selected=copy.id;
+                editEpoch++; draft(); ctx.render();
+                $('[data-dialog]').close(); externalTakeDialog=null;
+                notify('参考副本已加入本镜素材。请试听并按需设为参考；原来的引用和成片未改变。');
+                return;
+            }
+            pending={input:{project:structuredClone(ticket.project),shot_id:ticket.shotId,asset_id:ticket.assetId,
+                take_id:id(),label:label.value,provenance_category:$('[data-external-category]').value,...(conversion?{conversion}:{})}};
+            ticket.pending=pending;
+        }
         pendingRequests.set(ticket.key,pending);
         if(!storageWrite('sessionStorage',ticket.key,JSON.stringify(pending)))throw Error('浏览器无法保存原登记请求，未提交。请恢复本标签存储后重试，当前工程和原片保持不变。');
         let result;
         try{result=await request('external-takes',pending.input);}
         catch(error){if(error.data?.registration_state==='not_registered'){pendingRequests.delete(ticket.key);storageRemove('sessionStorage',ticket.key);ticket.pending=null;}throw error;}
         const record=result.record;
+        if(pending.input.conversion&&record?.conversion?.settings?.preview_sha256!==pending.input.conversion.preview_sha256)
+            throw Error('转换回执未绑定原预览；保留原请求，请核对版本列表');
         if(record?.external_take_id!==pending.input.take_id||record?.shot_id!==ticket.shotId||record?.origin!=='external'||record?.can_resample!==false||record?.snapshot_available!==false)throw Error('登记响应身份不完整，保留原请求，请先核对版本列表');
         pendingRequests.delete(ticket.key);storageRemove('sessionStorage',ticket.key);
         if(ticket!==externalTakeDialog||ticket.context!==contextToken()||ticket.shotId!==ctx.current()||ticket.labelElement!==$('[data-external-label]')){notify('先前项目的外片已登记；当前工程、镜头与编辑窗口保持不变。');return;}
         $('[data-dialog]').close();externalTakeDialog=null;
-        try{await loadResults(projectId,false);notify('外片版本已真实登记；未采用、未改动草稿、没有提交生成。可切到输出预览并手动采用。');}
+        try{await loadResults(projectId,false);notify(result.withdrawn?'该历史转换件已撤回；重试未另建结果。':pending.input.conversion?'转换件已另存且登记。原片未改；可在输出预览试听、采用或查源帧映射。':'外片版本已真实登记；未采用、未改动草稿、没有提交生成。可切到输出预览并手动采用。');}
         catch(error){notify('外片已登记，但版本列表暂未刷新：'+error.message+'；请重新打开当前项目核对，不用重复登记。');}
     }
     async function copyVersion(button) {
@@ -1081,10 +1631,10 @@ export function makeDirectorServices(ctx) {
             pendingRequests.set(key,pending);
             const cached = storageWrite('sessionStorage',key,JSON.stringify(pending));
             if (!cached) notify('无法持久保护生成请求；本页内仍可安全重试，请勿刷新，任务 ID 将在响应后显示。');
-            if(requiresMiddleProtocol(pending.input.project,[shotId])||requiresControlProtocol(pending.input.project,[shotId])){
+            if(requiresMiddleProtocol(pending.input.project,[shotId])||requiresControlProtocol(pending.input.project,[shotId])||pending.input.project.doc.shots.some(s=>s.id===shotId&&s.castBindings?.length)){
                 const report=await request('compile',{project:pending.input.project,shot_id:shotId});
                 assertMiddleProtocol(pending.input.project,report,[shotId]);
-                assertControlProtocol(pending.input.project,report,[shotId]);
+                assertControlProtocol(pending.input.project,report,[shotId]);assertCast(pending.input.project,report,[shotId]);
                 if(submissionOrigin!==contextToken())throw Error('项目已切换，没有提交原关键帧任务；原请求身份保留。');
             }
             const data = await request('generate', {...pending.input,client_id:tab,request_id:pending.request_id});
@@ -1100,10 +1650,10 @@ export function makeDirectorServices(ctx) {
     }
     function showBatchStatus(status) {
         const rows = (status.items || []).map((item, index) =>
-            `<li>批次 ${index + 1}：${esc(directorTaskLabel(item.state))}${ctx.doc().shots.some(shot=>shot.id===item.shot_id)?` <button data-service="locate-task" data-task-shot="${esc(item.shot_id)}">定位镜头</button>`:''}${item.prompt_id ? " · 任务 " + esc(item.prompt_id) : ""}</li>`).join("");
+            `<li>批次 ${index + 1}：${item.delivery_pending?'原任务已完成计算，等待核对该任务的成片':esc(directorTaskLabel(item.state))}${ctx.doc().shots.some(shot=>shot.id===item.shot_id)?` <button data-service="locate-task" data-task-shot="${esc(item.shot_id)}">定位镜头</button>`:''}${item.prompt_id ? " · 任务 " + esc(item.prompt_id) : ""}</li>`).join("");
         const note = status.complete ? "全部镜头的输出文件身份已核对；画面与声音仍需观看验收。" :
             "只会在明确点击继续后处理冻结批次；未知／损坏状态不会自动重发。";
-        const uncertain = (status.items || []).some(item => ["queued", "running", "unknown"].includes(item.state));
+        const uncertain = (status.items || []).some(item => item.delivery_pending || ["queued", "running", "unknown"].includes(item.state));
         const first = status.items?.[status.next_index];
         showDialog("全部生成批次", `<p>批次 ID：${esc(status.id)} · ${esc(note)}</p><ol>${rows}</ol>` +
             (status.complete ? "" : `<button data-service="resume-batch">继续剩余镜头</button>` +
@@ -1112,8 +1662,7 @@ export function makeDirectorServices(ctx) {
     }
     async function taskSnapshot(signal) {
         const origin=contextToken(),owner=projectId,batchId=savedBatchId(owner);
-        const query=new URLSearchParams(ctx.doc().shots.map(shot=>['shot',shot.id])).toString();
-        const data=await request('results/'+encodeURIComponent(owner)+(query?'?'+query:''),undefined,'GET',signal);
+        const data=await readResults(owner,signal);
         let batch=null,batchError='';
         if(batchId)try{batch=await request('batches/'+encodeURIComponent(batchId),undefined,'GET',signal);}catch(error){if(error.name==='AbortError')throw error;batchError=error.message;}
         if(origin!==contextToken())return null;
@@ -1149,11 +1698,28 @@ export function makeDirectorServices(ctx) {
             if (owner === projectId && savedBatchId(owner) === batchId) { button.hidden = false; button.textContent = "核对旧批次"; notify("批次状态暂不可读；没有自动提交任务：" + error.message); }
         }
     }
+    function setBatchProgress(text) {
+        const field=$('[data-batch-progress]');
+        if(field){field.hidden=!text;field.textContent=text;}
+        if(ctx.root.dataset)ctx.root.dataset.runningBatch=String(!!text);
+        reportActivity();
+    }
+    function pauseAfterShot() {
+        if (!activeBatch || pauseBatch) return;
+        pauseBatch = true;
+        const b = $('[data-service="pause-batch"]');
+        b.disabled = true;
+        b.textContent = '将在本镜完成后暂停';
+        reportActivity();
+        notify('当前镜头继续完成，之后不再提交下一镜；不会中断 Core 或其他任务。');
+    }
     async function runBatch(batchId, retryCursor) {
+        if (leaving) return;
         if (busy) { showActiveJob(); return; }
         const origin = contextToken();
         busy = true;
-        activeBatch = batchId; pauseBatch = false;
+        activeBatch = batchId; pauseBatch = false; reportActivity();
+        setBatchProgress('正在核对批次…');
         const pauseButton = $('[data-service="pause-batch"]');
         pauseButton.hidden = false; pauseButton.disabled = false;
         pauseButton.textContent = '本镜完成后暂停';
@@ -1170,9 +1736,12 @@ export function makeDirectorServices(ctx) {
                 }
                 retryCursor = undefined;
                 if (status.complete) { notify(`全部 ${status.items.length} 镜有输出文件，身份已核对；请实际观看音画。`); return; }
+                if (leaving) return;
                 if (pauseBatch) { notify('批次已暂停；已完成镜头与冻结配置保留，可继续剩余镜头。'); return; }
                 const index = status.next_index, row = status.items?.[index];
                 if (!row) throw Error("批次没有可核对的当前镜头。");
+                batchLabel='批次 '+(index+1)+' / '+status.items.length+' 镜';
+                setBatchProgress(batchLabel);
                 const cursor = batchAttemptCursor(batchId, status, row);
                 if (row.state !== "not_submitted" && !["queued", "running"].includes(row.state)) {
                     showBatchStatus(status);
@@ -1208,13 +1777,59 @@ export function makeDirectorServices(ctx) {
             }
         } catch (error) {
             notify("批次执行暂停，未自动重试提交：" + error.message);
-        } finally { busy = false; activeBatch = null; pauseButton.hidden = true; await refreshBatchButton(); }
+        } finally {
+            busy = false; activeBatch = null; pauseButton.hidden = true;
+            setBatchProgress(''); reportActivity();
+            if (!leaving) await refreshBatchButton();
+        }
     }
-    async function generateAll({fresh = false, scope = 'all'} = {}) {
+    let reshootTicket=null, reshootEpoch=0;
+    async function previewReshoot(verify=false){
+        const origin=contextToken(), batch=envelope(), key=stableJSON(batch), epoch=++reshootEpoch;
+        reshootTicket=null;
+        const dialog=$('[data-dialog]');
+        showDialog('补拍预览','<p data-reshoot-wait>正在核对成片、来源帧、当前输入与已采用版本…不会提交任务。</p>');
+        let plan;
+        try {
+            plan=await request('reshoot-plan',{project:batch,verify_weights:verify});
+        } catch (error) {
+            if(epoch!==reshootEpoch||!dialog.open||!dialog.querySelector('[data-reshoot-wait]'))return;
+            dialog.close();
+            throw error;
+        }
+        if(epoch!==reshootEpoch||!dialog.open||!dialog.querySelector('[data-reshoot-wait]'))return;
+        if(origin!==contextToken()||stableJSON(envelope())!==key){dialog.close();notify('项目已变化，请重新预览补拍。');return;}
+        if(plan.schema!=='t8.director.reshoot.v1'||plan.project_id!==batch.id||
+           !Array.isArray(plan.rows)||plan.rows.length!==batch.doc.shots.length||
+           plan.rows.some((r,i)=>r.shot_id!==batch.doc.shots[i].id)||!/^[0-9a-f]{64}$/.test(plan.plan_sha256)){
+            dialog.close();throw Error('补拍结果与工程不一致，未提交任务。');
+        }
+        const labels={keep:'可保留',rebuild:'需重算',unknown:'尚不能确定',missing:'缺片'};
+        const rows=plan.rows.map((r,i)=>`<article class="o-asset"><label><input type="checkbox" data-reshoot-id="${esc(r.shot_id)}"
+            ${r.ready?'checked':'disabled'}> 第 ${i+1} 镜 · ${esc(batch.doc.shots[i].name||'未命名')} · <b>${esc(labels[r.state]||labels.unknown)}</b></label>
+            <p>${esc(r.reasons.join('；'))}</p></article>`).join('');
+        const note=verify?'按原快照核对模型文件摘要；缺摘要时不推断一致。':'按编译输入判断，可保留只指现有成片，不是缓存命中。未读取大模型全文件。';
+        showDialog('补拍预览',`<p>${note} 依赖旧取帧的镜头待上游确认后再补拍。提交只生成候选，不替换已采用版本。</p>
+            <div class="o-grid">${rows}</div><div class="o-row">
+            ${verify?'':'<button data-service="reshoot-verify">另核对模型内容（较慢）</button>'}
+            <button data-service="reshoot-submit" ${plan.rows.some(r=>r.ready)?'':'disabled'}>补拍勾选镜头</button></div>`);
+        reshootTicket={origin,key,epoch,guard:{plan_sha256:plan.plan_sha256,verify_weights:verify},
+            ready:new Set(plan.rows.filter(r=>r.ready).map(r=>r.shot_id))};
+    }
+    async function submitReshoot(){
+        const t=reshootTicket, dialog=$('[data-dialog]');
+        if(!dialog.open||!t||t.epoch!==reshootEpoch||t.origin!==contextToken()||t.key!==stableJSON(envelope()))
+            throw Error('工程已变化，请重新预览补拍。');
+        const ids=[...dialog.querySelectorAll('[data-reshoot-id]:checked')].map(row=>row.dataset.reshootId);
+        if(!ids.length||ids.some(sid=>!t.ready.has(sid)))throw Error('请勾选可补拍的镜头。');
+        reshootTicket=null;dialog.close();
+        await generateAll({scope:'selected',reshoot:{...t,ids}});
+    }
+    async function generateAll({fresh = false, scope = 'all', reshoot = null} = {}) {
         if (busy) { showActiveJob(); return; }
         busy = true;
         const batch = envelope();
-        const selectedIds = new Set(ctx.selectedShotIds?.() || []);
+        const selectedIds = new Set(reshoot?.ids || ctx.selectedShotIds?.() || []);
         const frozenVersions = structuredClone(ctx.versions?.() || []);
         let shots = [...batch.doc.shots];
         let batchId = null, comparisonNote = '';
@@ -1258,7 +1873,7 @@ export function makeDirectorServices(ctx) {
             const report = scope==='all' ? await request("compile", { project: batch }) : await request("compile", { project: batch, shot_ids });
             if(origin!==contextToken()){notify('项目已切换，尚未提交批次。');return;}
             assertMiddleProtocol(batch,report,shot_ids);
-            assertControlProtocol(batch,report,shot_ids);
+            assertControlProtocol(batch,report,shot_ids);assertCast(batch,report,shot_ids);
             if (!report.ready) {
                 const issues = report.errors.map(error => {
                     const index = batch.doc.shots.findIndex(shot => shot.id === error.shot_id);
@@ -1268,10 +1883,11 @@ export function makeDirectorServices(ctx) {
                 notify("全片尚有未完成镜头，未提交任何生成任务；可以单独生成当前镜头。");
                 return;
             }
+            if(reshoot&&(origin!==contextToken()||reshoot.key!==stableJSON(envelope())))throw Error('补拍期间项目已切换或草稿变化，请重新核对。');
             batchId = id();
             saveBatchId(batch.id, batchId);
             const seed = 26091901;
-            await request("batches", { batch_id: batchId, project: batch, seed, shot_ids, seed_map });
+            await request("batches", { batch_id: batchId, project: batch, seed, shot_ids, seed_map, ...(reshoot?{reshoot_guard:reshoot.guard}:{}) });
             if(comparisonNote)notify(comparisonNote);
         } catch (error) {
             notify("批次创建未确认；已保留批次 ID，可核对后继续，未自动重发：" + error.message);
@@ -1308,16 +1924,27 @@ export function makeDirectorServices(ctx) {
         }).join("");
         showDialog("当前镜头 · D3 逐项预检", `<p>镜头 ${esc(p.current)} 已按服务端 project/media_map 编译。这里的“可交接”只表示入口、依赖和项目合同通过，不会偷偷排队，也不代表 GPU 或人审通过。</p><div class="o-grid">${rows}</div><pre>${esc(JSON.stringify({ schema: data.schema, compile: data.compile, warning: data.warning }, null, 2))}</pre>`);
     }
+    async function requestD3Graph(path) {
+        const field = $("[data-shot-seed]");
+        if (field?.checkValidity && !field.checkValidity()) { field.reportValidity(); return; }
+        const project = envelope(), origin = contextToken(), shot_id = project.current;
+        const seed = directorSeed(project.doc.shots.find(shot => shot.id === shot_id));
+        const data = await request(path, { project, shot_id, seed });
+        if (origin !== contextToken() || JSON.stringify(project) !== JSON.stringify(envelope())) {
+            notify("当前镜头或草稿已变化，未使用过时的编译结果，请重试。");
+            return;
+        }
+        return data;
+    }
     async function compileD3() {
-        const data = await request("d3/compile", { project: envelope(), shot_id: ctx.current(), seed: Number(storageRead('sessionStorage', 't8director.seed') || 26091901) });
+        const data = await requestD3Graph("d3/compile");
+        if (!data) return;
         const types = Object.entries(data.nodes || {}).map(([id, node]) => id + ": " + node.class_type).join("\n");
         showDialog("D3 原生图已编译 · 未排队", "<p>路线：" + esc((data.d3_routes || []).join("、") || "默认原生") + "</p><p class=\"o-tip\">这里只证明节点图和依赖可以编译，不会加载模型、不提交队列，也不代表 GPU 或感知质量通过。</p><pre>" + esc(types + "\n\n" + JSON.stringify({ recipe: data.recipe, warning: data.warning }, null, 2)) + "</pre>");
     }
     async function exportEditableSplit() {
-        const project = envelope(), origin = contextToken(), shot_id = ctx.current();
-        const seed = Number(storageRead('sessionStorage', 't8director.seed') || 26091901);
-        const data = await request("d3/editable-split-workflow", { project, shot_id, seed });
-        if (origin !== contextToken()) { notify('项目已切换，未下载过时的分离图。'); return; }
+        const data = await requestD3Graph("d3/editable-split-workflow");
+        if (!data) return;
         const suffix = data.recipe.includes('tail_resume') ? 'resume-tail' : 'full';
         download('director-hyperflow-separate-' + suffix + '.workflow.json', data.workflow);
         notify('已导出当前镜头的可编辑分离式图；未排队。仅 TAIL 恢复图仍需真实 HEAD 回执，画质与音画待验收。');
@@ -1348,6 +1975,7 @@ export function makeDirectorServices(ctx) {
     $(".o-footer .o-row").insertAdjacentHTML("beforeend", '<button data-service="resume-batch" hidden>继续剩余镜头</button>');
     $(".o-footer .o-row").insertAdjacentHTML("beforeend", '<button data-service="pause-batch" hidden>本镜完成后暂停</button>');
     $(".o-project .o-row").insertAdjacentHTML("beforeend", '<button data-service="reconnect" title="重新关联缺失的图片、视频或录音；不会删除文件或成品">重连素材</button>');
+    $(".o-project .o-row").insertAdjacentHTML("beforeend", '<button data-service="reference-scope">参考生效范围</button><button data-service="shot-cast">本镜角色</button>');
     const importer = document.createElement("input"); importer.type = "file"; importer.accept = ".json"; importer.hidden = true; ctx.root.append(importer);
     importer.onchange = async () => {
         const ticket = beginProjectLoad();
@@ -1365,7 +1993,8 @@ export function makeDirectorServices(ctx) {
             switchProject(p, ticket, "项目已导入草稿，尚未覆盖服务端；保存时检查版本冲突。");
         } catch (e) { notify("导入失败，当前项目保留：" + e.message); }
     };
-    ctx.root.addEventListener("input", e => { editEpoch++; if (e.target.matches("[data-project-title]")) { title = e.target.value; draft(); } else if (e.target.matches("[data-global],[data-field],[data-event]")) draft(); });
+    ctx.root.addEventListener("input", e => { editEpoch++; if (e.target.matches("[data-project-title]")) { title = e.target.value; scheduleDraft(); } else if (e.target.matches("[data-global],[data-field],[data-event]")) scheduleDraft(); });
+    ctx.root.addEventListener("focusout", flushDraft);
     ctx.root.addEventListener("change", e => {
         if (!e.target.matches("[data-shot-seed]")) return;
         try {
@@ -1385,23 +2014,28 @@ export function makeDirectorServices(ctx) {
             else if (action === "new-variation") await generate(true);
             else if (action === "task-list") await showTasks();
             else if (action === "copy-version") await copyVersion(b);
-            else if (action === "register-external-take") { b.disabled=true; try { await registerExternalTake(); } finally { b.disabled=false; } }
+            else if (action === "preview-external-conversion") { b.disabled=true; try { await previewExternalConversion(); } finally { b.disabled=false; } }
+            else if (action === "withdraw-external-conversion") { b.disabled=true; try { await withdrawExternalConversion(b); } finally { b.disabled=false; } }
+            else if (action === "register-external-take" || action === "register-normalized-take" || action === "copy-normalized-reference") {
+                const buttons=[...$('[data-dialog]').querySelectorAll('[data-service="register-external-take"],[data-service="register-normalized-take"],[data-service="copy-normalized-reference"],[data-service="preview-external-conversion"]')];
+                for(const button of buttons)button.disabled=true;
+                try { await registerExternalTake(action!=="register-external-take",action==="copy-normalized-reference"); } finally { for(const button of buttons)button.disabled=false; }
+            }
             else if (action === "locate-task") {
                 if(!ctx.doc().shots.some(shot=>shot.id===b.dataset.taskShot)){notify('该镜头不在当前草稿，冻结任务仍保留。');return;}
                 $('[data-dialog]').close();ctx.locateIssue?.({shot_id:b.dataset.taskShot,field:'prompt'});
             }
-            else if (action === "pause-batch") {
-                if (!activeBatch) return;
-                pauseBatch = true; b.disabled = true; b.textContent = '将在本镜完成后暂停';
-                notify('当前镜头继续完成，之后不再提交下一镜；不会中断 Core 或其他任务。');
-            }
+            else if (action === "pause-batch") pauseAfterShot();
             else if (action === "locate-issue") {
                 const issue = latest?.errors?.[Number(b.dataset.issueIndex)];
                 if (!issue) { notify("检查已过时，请重新检查当前镜头。"); return; }
                 $("[data-dialog]").close();
                 ctx.locateIssue?.(issue);
+                if(issue.field==="referenceScope") openReferenceScope();
             }
             else if (b.dataset.action === "generate-all") await generateAll();
+            else if (action === "reshoot-preview" || action === "reshoot-verify") await previewReshoot(action==='reshoot-verify');
+            else if (action === "reshoot-submit") await submitReshoot();
             else if (action === "generate-selected") await generateAll({scope:'selected'});
             else if (action === "generate-ungenerated") await generateAll({scope:'ungenerated'});
             else if (action === "generate-modified") await generateAll({scope:'modified'});
@@ -1453,7 +2087,7 @@ export function makeDirectorServices(ctx) {
                 if (!confirm("载入将替换本页草稿。未保存内容可先导出项目，是否继续？")) return;
                 const sourceDialog=b.closest?.('dialog');
                 const ticket = beginProjectLoad();
-                const p = await request("projects/" + b.dataset.openProject);
+                const p = await loadProject(b.dataset.openProject);
                 if (!acceptProjectLoad(ticket)) return;
                 switchProject(p, ticket);
                 if (!pendingProjectSwitch) sourceDialog?.close();
@@ -1479,7 +2113,7 @@ export function makeDirectorServices(ctx) {
                 $('[data-dialog]').close();notify('已显式放弃原重试身份，没有提交或取消任务；需要新任务时请再次点击生成。');
             }
             else if (action === "save" || action === "copy") await save(action === "copy");
-            else if (action === "job-status") showActiveJob();
+            else if (action === "job-status") { showActiveJob(); stopWatchingJob?.refresh?.(); }
             else if (action === "cancel-upload") {
                 if (activeUpload) activeUpload.abort();
                 else uploadNotice("当前没有正在上传的素材。", false);
@@ -1516,6 +2150,8 @@ export function makeDirectorServices(ctx) {
             else if (action === "split-workflow") await exportEditableSplit();
             else if (action === "import") { importer.value = ""; importer.click(); }
             else if (action === "original") downloadBytes(importFile.name, importFile.bytes);
+            else if (action === "shot-cast") openCast();
+            else if (action === "reference-scope") openReferenceScope();
             else if (action === "reconnect") showDialog("按文件内容重连素材", `<p>先选本项目的原素材，再选择一个文件。改名或移到别处不影响原件核对；同名但内容不同会单独提示。不会覆盖旧文件，可撤销。</p><div class="o-grid">${[...ctx.assets().values()].map(a => `<button data-reconnect-asset="${a.id}">${esc(a.name)} · ${a.id.slice(0,8)}${a.missing?' · 缺失':''}</button>`).join("")}</div>`);
         } catch (error) { notify(error.message); if (error.data?.report) showDialog("导出未完成 · 可以修正后重试", `<pre>${esc(JSON.stringify(error.data.report.errors, null, 2))}</pre>`); }
     }, true);
@@ -1550,11 +2186,13 @@ export function makeDirectorServices(ctx) {
             const remap = ids => ids.map(a => a === target.id ? next.id : a);
             const shared = doc.sharedRefs.includes(target.id);
             doc.sharedRefs = remap(doc.sharedRefs);
+            for (const row of doc.referenceScope || []) if(row.asset_id===target.id) row.asset_id=next.id;
             let audioRangeNeedsReview = false;
             for (const s of doc.shots) {
                 const before = stableJSON(s), audioReplaced = s.audio === target.id;
                 for (const key of ["first", "last", "audio", "selected"]) if (s[key] === target.id) s[key] = next.id;
                 for (const key of ["refs", "tray"]) s[key] = remap(s[key] || []);
+                for(const c of s.castBindings||[])for(const key of Object.keys(castFields))if(c[key]===target.id)c[key]=next.id;
                 remapMiddleAsset(s,target.id,next.id);
                 remapControlAsset(s,target.id,next.id);
                 if (audioReplaced && s.end > next.duration && check.relation !== "exact") audioRangeNeedsReview = true;
@@ -1569,39 +2207,68 @@ export function makeDirectorServices(ctx) {
         } catch (error) { notify(error.message); }
         finally { if (reconnectTarget === target) reconnectTarget = null; }
     };
+    const embedded = !!window.parent && window.parent !== window;
+    let nodeReady = null;
+    async function startupProject(owner) {
+        if (!document.body?.append) return loadProject(owner);
+        const panel=document.createElement('section'), text=document.createElement('p');
+        const retry=document.createElement('button'), cancel=document.createElement('button');
+        panel.className='t8-opening-project';
+        text.setAttribute('role','status');
+        retry.textContent='重新读取';cancel.textContent='停止等待，返回编辑';
+        panel.append(text,retry,cancel);document.body.append(panel);
+        let controller, action;
+        try {
+            do {
+                action=null;controller=new AbortController();
+                retry.onclick=()=>{action='retry';controller.abort();};
+                cancel.onclick=()=>{action='cancel';controller.abort();};
+                text.textContent='正在打开项目 '+owner+' …';
+                try {
+                    const result = await loadProject(owner,controller.signal);
+                    if (!action) return result;
+                } catch(error) { if (!action) throw error; }
+            } while (action==='retry');
+            throw Error('已停止等待，未覆盖原项目。');
+        } finally {panel.remove();}
+    }
     const restore = async () => {
+        let recoveredDraft = false;
         const pending = pendingJob();
         // Lock before any asynchronous project loading, not only after polling starts.
         if (pending) busy = true;
         try {
             await scopeReady;
             const specific = new URL(location.href).searchParams.get("project_id");
-            const local = scopeFallbackDraft || storageRead('localStorage',draftKey);
+            const local = scopeFallbackDraft || recoveryRead(draftKey);
+            if (local && storageRead('localStorage',draftKey) !== local) markProtection(true);
             scopeFallbackDraft = null;
             const last = storageRead('localStorage','t8director.lastProject');
             if (specific) {
                 let localProject = null;
                 try { localProject = local && JSON.parse(local); } catch { /* Preserve corrupt bytes below. */ }
                 if (localProject?.id === specific) {
-                    hydrate(localProject);
+                    hydrate(localProject); recoveredDraft = true;
                     $("[data-save]").textContent = `本地恢复副本 · 基于版本 ${revision} · 未核对服务端`;
                     notify("已恢复本项目的本地副本（可能包含未保存编辑）；尚未核对服务端最新内容，保存时会检查版本冲突。");
                 } else {
                     // A different URL must not silently destroy the previous tab draft.
                     if (local) localStorage.setItem(draftKey + ":backup:" + (localProject?.id || "unreadable"), local);
-                    hydrate(await request("projects/" + specific));
-                    storageWrite('localStorage', draftKey, JSON.stringify(envelope()));
+                    hydrate(await startupProject(specific));
+                    markProtection(!recoveryWrite(draftKey, JSON.stringify(envelope())));
                 }
             }
             else if (local) {
-                hydrate(JSON.parse(local));
+                hydrate(JSON.parse(local)); recoveredDraft = true;
                 $("[data-save]").textContent = `本地恢复副本 · 基于版本 ${revision} · 未核对服务端`;
                 notify("已恢复本标签的本地副本（可能包含未保存编辑）；尚未核对服务端最新内容，保存时会检查版本冲突。");
             }
-            else if (last) { hydrate(await request("projects/" + last)); notify("已从服务端恢复项目与素材，不需要重传。"); }
+            else if (last) { hydrate(await startupProject(last)); notify("已从服务端恢复项目与素材，不需要重传。"); }
             else draft();
         } catch (error) { notify("自动恢复未完成，请用打开项目或导入备份：" + error.message); }
         finally {ctx.root.inert=false;}
+        // The parent may reply later with an older saved node snapshot.
+        if (embedded) nodeReady = {ticket:beginProjectLoad(), recoveredDraft};
         parent.postMessage({ type: "t8-director:ready" }, location.origin);
         refreshBatchButton().catch(error => notify("批次读取失败；没有自动提交：" + error.message));
         if (pending) {
@@ -1611,7 +2278,22 @@ export function makeDirectorServices(ctx) {
     };
     window.addEventListener("message", event => {
         if (event.origin !== location.origin || event.source !== parent || event.data?.type !== "t8-director:init") return;
-        try { hydrate(event.data.project); draft(); notify("已恢复当前节点项目快照，保存前会核对服务端版本。"); }
+        try {
+            const p = event.data.project;
+            const note = "已恢复当前节点项目快照，保存前会核对服务端版本。";
+            if (embedded) {
+                const ready = nodeReady;
+                nodeReady = null;
+                if (!ready || !acceptProjectLoad(ready.ticket)) return;
+                if (ready.recoveredDraft) {
+                    if (stableJSON(p) === stableJSON(envelope())) return;
+                    if (!confirm("节点快照与本标签恢复的草稿不同。确定备份当前草稿并载入节点快照吗？取消将继续编辑本地草稿。")) return;
+                    switchProject(p, ready.ticket, note);
+                    return;
+                }
+            }
+            hydrate(p); draft(); notify(note);
+        }
         catch (error) { notify("节点快照未载入，原JSON保留：" + error.message); }
     });
     const checkedCanvas = () => latest && latestSnapshot === JSON.stringify(envelope()) ? latest.shots?.find(shot=>shot.id===ctx.current())?.canvas : null;
@@ -1623,5 +2305,5 @@ export function makeDirectorServices(ctx) {
         if(!Number.isInteger(canvas?.width)||!Number.isInteger(canvas?.height)||canvas.width<=0||canvas.height<=0)throw Error('服务端未返回有效画布，暂用比例示意；请重新预检。');
         latest=report;latestSnapshot=snapshot;ctx.refreshSummary?.();return canvas;
     }
-    return { draft, upload, restore, envelope, editorRecovery, compile, loadModels, takePreview, showVersion, configurationEvidence, showExternalTake, taskSnapshot, prepareFilm, filmRepairNotes, filmRhythm, filmMix, filmDialogue, prepareComparison, prepareFrame, extractFrame, prepareTransition, prepareBundle, buildBundle, uploadBundle, applyBundle, lastBundleImport, startFilmExport, filmExportStatus, filmLut, prepareFilmCaptions, filmCaptionStatus, reopenFilmCaptionDraft, importFilmSpeechTrack, captionASR, maskAuthor, referenceBoards, contextToken, checkedCanvas, refreshControlCanvas, cancelUpload: () => activeUpload?.abort() };
+    return { draft, draftProtected:()=>!unsafeDraft, setEditorUnsafe:failed=>{unsafeEditor=failed;reportActivity();}, upload, restore, envelope, editorRecovery, compile, loadModels, takePreview, showVersion, configurationEvidence, showExternalTake, taskSnapshot, prepareFilm, filmRepairNotes, filmRhythm, filmMix, filmDialogue, prepareComparison, prepareFrame, extractFrame, prepareTransition, prepareBundle, buildBundle, uploadBundle, applyBundle, lastBundleImport, startFilmExport, filmExportStatus, filmLut, prepareFilmCaptions, filmCaptionStatus, reopenFilmCaptionDraft, importFilmSpeechTrack, captionASR, maskAuthor, referenceBoards, contextToken, checkedCanvas, refreshControlCanvas, cancelUpload: () => activeUpload?.abort() };
 }

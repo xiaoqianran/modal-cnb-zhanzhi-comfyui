@@ -4,7 +4,7 @@ export const middleAssetIds = (shot, active=false) => middleRows(shot,active).ma
 export function validateMiddleDraft(shot){
     const plan=shot.middleKeyframes;if(plan==null)return;
     const object=value=>value&&typeof value==='object'&&!Array.isArray(value);
-    const uuid=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+    const uuid=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
     if(!object(plan)||plan.version!==1||!Array.isArray(plan.items)
         ||!['visible_delivery','generated_canvas'].includes(plan.time_basis===undefined?'visible_delivery':plan.time_basis))
         throw Error('中间关键帧版本或列表结构不支持，当前工程保留；请使用匹配版本或修正原文件。');
@@ -36,16 +36,34 @@ export function duplicateMiddleRows(shot,uuid){
 export function removeMiddleAsset(shot,id){
     if(shot.middleKeyframes)shot.middleKeyframes.items=middleRows(shot).filter(row=>row.asset_id!==id);
 }
-export function middleFrameClock(shot){
-    let duration=shot.manualDuration;
+export function shotDuration(shot){
+    let duration=shot.manualDuration ?? shot.duration;
     const events=shot.writingMode==='advanced'?(shot.events||[]):[];
     if(shot.autoDuration){
         if(events.length)duration=Math.max(...events.map(row=>row.end));
-        else if(shot.sound==='record'&&shot.audio)duration=shot.end-shot.start;
+        else if(shot.sound==='record'&&shot.audio){
+            duration=shot.end-shot.start;
+            const ticks=Math.round(duration*24);
+            if(shot.start>0&&ticks>0&&Math.abs(duration-ticks/24)<=Number.EPSILON*shot.end)duration=ticks/24;
+        }
     }
+    return duration;
+}
+export function middleFrameClock(shot){
+    const duration=shotDuration(shot);
     const visible=Math.ceil(duration*24),requested=Math.max(5,visible);
     if(!Number.isFinite(visible)||visible<1)throw Error('镜头时长无法映射到有限的24fps帧轴');
-    return {visible,generated:requested+((5-requested)%17+17)%17,duration};
+    const aligned=n=>n+((5-n)%17+17)%17;
+    if(shot.sound!=='record'||!shot.audio)return {visible,generated:aligned(requested),duration};
+
+    // Match AudioWindow's minimum context, grid epsilon and OutputTrim's
+    // nearest-even rounding. Source offset itself is not a generated frame.
+    if(!Number.isFinite(shot.start))throw Error('录音选区起点必须是有限数字');
+    const generated=aligned(Math.max(124,visible));
+    const trim=Math.max(0,124-duration*24)/2,lower=Math.floor(trim);
+    const deliveryStart=trim-lower===.5?lower+lower%2:Math.round(trim);
+    if(!Number.isFinite(generated)||!Number.isFinite(deliveryStart))throw Error('录音选区无法映射到有限的24fps帧轴');
+    return {visible,generated,duration,deliveryStart};
 }
 export function resolveMiddlePosition(shot,row){
     const clock=middleFrameClock(shot),basis=shot.middleKeyframes?.time_basis||'visible_delivery';
@@ -61,10 +79,17 @@ export function resolveMiddlePosition(shot,row){
         frame=Math.floor(value*24+.5);
     }else if(row.position_mode==='percent'){
         if(value<0||value>100)throw Error('百分比必须在0到100之间');
-        frame=Math.floor(value/100*(count-1)+.5);
+        const span=count-1,lower=Math.floor(value/100*span);
+        frame=lower+Number(value>=(lower*100+50)/span);
     }else throw Error('未知定位方式');
     if(!Number.isSafeInteger(frame)||frame<=0||frame>=count-1)throw Error(`中间帧须在1到${count-2}，当前为${frame}`);
-    return {...clock,basis,frame,seconds:frame/24,visible_in_delivery:frame<clock.visible};
+    const start=clock.deliveryStart??0,end=start+clock.visible;
+    const generatedFrame=basis==='visible_delivery'?start+frame:frame;
+    if(['first','ends'].includes(shot.mode)&&shot.first&&generatedFrame===start)
+        throw Error(`与首帧都定位到帧${generatedFrame}，请调整位置`);
+    if(shot.mode==='ends'&&shot.last&&generatedFrame===end-1)
+        throw Error(`与尾帧都定位到帧${generatedFrame}，请调整位置`);
+    return {...clock,basis,frame,generatedFrame,seconds:frame/24,visible_in_delivery:generatedFrame>=start&&generatedFrame<end};
 }
 export function middleInputState(shot){
     const rows=middleRows(shot,true);

@@ -97,12 +97,14 @@ def _prepare_audio(audio, count, fps, preserve_audio_length):
     if type(preserve_audio_length) is not bool:
         raise ValueError("preserve_audio_length must be a boolean")
     expected_samples = math.ceil(count * rate / fps)
+    waveform = audio.get("waveform")
+    if not isinstance(waveform, torch.Tensor) or waveform.ndim != 3:
+        raise ValueError("AUDIO waveform must be [batch,channels,samples]")
+    samples = int(waveform.shape[-1])
+    if not samples:
+        raise ValueError("AUDIO must be nonempty; provide explicit silence for a silent track")
     if preserve_audio_length:
-        waveform = audio.get("waveform")
-        if not isinstance(waveform, torch.Tensor) or waveform.ndim != 3:
-            raise ValueError("AUDIO waveform must be [batch,channels,samples]")
-        samples = int(waveform.shape[-1])
-        if not 0 < samples <= expected_samples:
+        if samples > expected_samples:
             raise ValueError("Preserved AUDIO must be nonempty and fit inside the video interval")
         expected_samples = samples
     # AAC decode can yield finite float peaks above full scale. They do not
@@ -148,7 +150,7 @@ def save_h3_av_safe(images, audio, output, fps=24, crf=18, preserve_audio_length
         # A successful receipt must not contain the failed attempt's digest.
         rgb_hash, encoder_rgb_hash, clamped_values = hashlib.sha256(), hashlib.sha256(), 0
         first_rgb = last_rgb = None
-        for frame in images:
+        for index, frame in enumerate(images):
             with failure_boundary("delivery_input", "invalid_media_input", target=output, component="IMAGE"):
                 rgb = frame[..., :3].detach().float().cpu()
                 if not torch.isfinite(rgb).all():
@@ -157,11 +159,14 @@ def save_h3_av_safe(images, audio, output, fps=24, crf=18, preserve_audio_length
                 raw = (rgb.clamp(0, 1) * 255).round().to(torch.uint8).contiguous().numpy().tobytes()
                 if first_rgb is None:
                     first_rgb = hashlib.sha256(raw).hexdigest()
-                last_rgb = raw
+                if index == count - 1:
+                    last_rgb = hashlib.sha256(raw).hexdigest()
                 rgb_hash.update(raw)
                 encoded = raw if transfer_lut is None else transfer_lut[np.frombuffer(raw, dtype=np.uint8)].tobytes()
                 encoder_rgb_hash.update(encoded)
+                del rgb, raw
             yield encoded
+            del encoded
 
     with failure_boundary("temporary_workspace", "workspace_failed", file=output.parent, target=output):
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -219,7 +224,7 @@ def save_h3_av_safe(images, audio, output, fps=24, crf=18, preserve_audio_length
                 "rgb_values_clamped_to_unit_range": clamped_values,
                 "encoder_rgb24_sha256": encoder_rgb_hash.hexdigest(),
                 "first_rgb24_sha256": first_rgb,
-                "last_rgb24_sha256": hashlib.sha256(last_rgb).hexdigest() if last_rgb is not None else None,
+                "last_rgb24_sha256": last_rgb,
                 "colour_transform": ("full-range sRGB to limited-range BT.709 SDR (transfer and matrix)"
                                      if output_mode == "bt709_sdr" else "legacy encoder; no claimed colour profile"),
                 "lossy_video_and_audio": True,

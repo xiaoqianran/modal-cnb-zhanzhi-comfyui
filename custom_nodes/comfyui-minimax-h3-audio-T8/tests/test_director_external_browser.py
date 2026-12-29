@@ -2,7 +2,7 @@
 from contextlib import contextmanager
 from copy import deepcopy
 from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import SimpleHTTPRequestHandler
 import json
 from pathlib import Path
 from threading import Thread
@@ -10,6 +10,8 @@ from urllib.parse import urlparse, parse_qs
 import uuid
 
 from playwright.sync_api import sync_playwright, expect
+
+from director_static_server import DirectorStaticServer
 
 from h3_audio_t8_pkg import director_routes
 from h3_audio_t8_pkg.director_project import contained
@@ -72,16 +74,22 @@ def actual_browser(external_route):
             path = urlparse(self.path).path
             body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             observed.append(('POST', path, deepcopy(body)))
+            path = path.removeprefix('/api').removeprefix(director_routes.PREFIX)
             api_path = director_routes.PREFIX + path
-            if api_path in handlers and path.endswith(('/external-takes', '/films/prepare')):
+            if api_path in handlers and path.endswith(('/external-takes', '/films/prepare', '/conversion-preview', '/conversion-reference', '/reshoot-plan')):
                 code, result = dispatch(handlers[api_path], body)
+                return self.reply(result, code)
+            if path.startswith('/external-takes/') and path.endswith('/withdraw'):
+                _, _, project_id, take_id, _ = path.split('/')
+                route = director_routes.PREFIX+'/external-takes/{project_id}/{take_id}/withdraw'
+                code, result = dispatch(handlers[route], body, match_info={'project_id':project_id,'take_id':take_id})
                 return self.reply(result, code)
             if '/projects/' in path:
                 return self.reply(store.save(body['project'], body['expected_revision']))
             errors.append('Unexpected mutation: ' + path)
             self.reply({'error': 'Unexpected mutation'}, 400)
 
-    server = ThreadingHTTPServer(('127.0.0.1', 0), partial(Handler, directory=str(ROOT / 'web/director')))
+    server = DirectorStaticServer(('127.0.0.1', 0), partial(Handler, directory=str(ROOT / 'web/director')))
     Thread(target=server.serve_forever, daemon=True).start()
     try:
         with sync_playwright() as playwright:
@@ -97,7 +105,8 @@ def actual_browser(external_route):
                 expect(page.locator('[data-save]')).to_contain_text('已真实保存')
                 yield page, observed, errors
                 assert not errors
-                assert not any('/generate' in path or '/batches' in path or '/prompt' in path for _, path, _ in observed)
+                assert not [path for method, path, _ in observed if method == 'POST'
+                            and any(part in {'generate','batches','prompt'} for part in path.split('/'))]
             finally:
                 browser.close()
     finally:
@@ -237,3 +246,68 @@ def test_actual_ui_late_registration_response_never_overwrites_new_project(exter
         assert 'adoptedResultId' not in after['doc']['shots'][0]
         assert len(director_routes.director_project_results(store, original['project']['id'], output_root=output)['results']) == 1
         assert director_routes.director_project_results(store, replacement['id'], output_root=output)['results'] == []
+
+
+def test_actual_ui_converts_after_preview_and_withdraws_without_mutation(external_route):
+    from test_director_external_convert import _camera_project
+    camera = _camera_project(external_route, True)
+    store, output, source, original, _handlers = camera
+    source_bytes=source.read_bytes()
+    with actual_browser(camera) as (page, observed, _errors):
+        before=page.evaluate(DRAFT)
+        open_registration(page)
+        page.locator('[data-service="preview-external-conversion"]').click()
+        expect(page.locator('[data-normalize-panel]')).to_contain_text('变帧率')
+        assert not [b for m,p,b in observed if m=='POST' and p.endswith('/external-takes')]
+        page.locator('[data-service="register-normalized-take"]').click()
+        assert not [b for m,p,b in observed if m=='POST' and p.endswith('/external-takes')]
+        page.locator('[data-normalize-rotation]').select_option('apply')
+        page.locator('[data-normalize-audio]').select_option('2')
+        page.locator('[data-service="register-normalized-take"]').click()
+        expect(page.locator('[data-external-label]')).not_to_be_visible(timeout=15000)
+        assert [b['conversion']['audio_index'] for m,p,b in observed if m=='POST' and p.endswith('/external-takes')]==[2]
+        assert page.evaluate(DRAFT)==before
+        page.locator('[data-view="output"]').click()
+        expect(page.locator('[data-result-version]')).to_contain_text('外部成片')
+        page.locator('[data-version-details]').click()
+        expect(page.locator('[data-dialog]')).to_contain_text('衍生转换件')
+        page.locator('[data-service="withdraw-external-conversion"]').click()
+        expect(page.locator('[data-service="withdraw-external-conversion"]')).not_to_be_visible()
+        assert len([b for m,p,b in observed if m=='POST' and p.endswith('/withdraw')])==1
+        assert store.load(before['id'])==before and page.evaluate(DRAFT)==before
+        assert not director_routes.director_project_results(store,before['id'],output_root=output)['results']
+        assert len(list(output.rglob('*.mp4')))==1 and source.read_bytes()==source_bytes
+
+
+def test_ui_new_reference_preserves_original_clip_no_take_or_queue(external_route):
+    from test_director_external_convert import _camera_project
+    camera = _camera_project(external_route, True)
+    store, _, source, original, _ = camera
+    before = source.read_bytes()
+    with actual_browser(camera) as (page, observed, errors):
+        open_registration(page)
+        page.locator('[data-service="preview-external-conversion"]').click()
+        page.locator('[data-normalize-rotation]').select_option('apply')
+        page.locator('[data-normalize-audio]').select_option('2')
+        page.locator('[data-service="copy-normalized-reference"]').click()
+        expect(page.locator('[data-external-label]')).not_to_be_visible(timeout=20000)
+        edited = page.evaluate(DRAFT)
+        shot = edited['doc']['shots'][0]
+        assert len(shot['tray']) == 2 and shot['tray'][0] == original['asset_id']
+        assert shot['selected'] == shot['tray'][1] and not shot['refs']
+        assert store.asset(shot['selected'],verify=True)['has_audio']
+        assert not [p for m,p,_ in observed if m=='POST' and p.endswith(('/external-takes','/prompt'))]
+        assert not errors
+        assert source.read_bytes() == before
+
+
+def test_reshoot_preview_reads_actual_project_and_never_queues(external_route):
+    with actual_browser(external_route) as (page, observed, errors):
+        page.locator('[data-service="reshoot-preview"]').evaluate('b=>b.click()')
+        expect(page.locator('[data-reshoot-id]').first).to_be_visible(timeout=15000)
+        expect(page.locator('[data-service="reshoot-verify"]')).to_be_visible()
+        assert any(path.endswith('/reshoot-plan') for _,path,_ in observed)
+        page.locator('[data-dialog]').evaluate('d=>d.close()')
+        page.route("**/reshoot-plan", lambda route: route.abort())
+        page.locator('[data-service="reshoot-preview"]').evaluate('b=>b.click()')
+        expect(page.locator('[data-reshoot-wait]')).not_to_be_visible(timeout=15000)

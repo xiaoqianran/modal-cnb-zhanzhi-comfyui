@@ -240,3 +240,63 @@ def test_project_keyframe_import_remains_free_of_torch_and_model_runtime():
     result = subprocess.run([sys.executable, "-B", "-c", script, str(runtime)],
                             capture_output=True, text=True, encoding="utf8", env={**os.environ, "PYTHONUTF8": "1"}, timeout=30)
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize('sound,frame,endpoint', [('native', 95, '尾帧'), ('record', 14, '首帧'), ('record', 109, '尾帧')])
+def test_generated_middle_cannot_double_book_visible_endpoint(scene, sound, frame, endpoint):
+    store, project, shot, images = scene
+    if sound == 'record':
+        from test_h27_visible_keyframe_clock import recording
+        audio = recording(store)
+        project['assets'].append(audio)
+        shot.update(sound=sound, audio=audio['id'], start=1, end=5)
+    shot[FIELD] = draft([entry(images[2]['id'], 'frame', frame)], 'generated_canvas')
+    before = deepcopy(project)
+    report = compile_project(project, store)
+    assert not report['ready'] and any(
+        error.get('field') == FIELD and endpoint in error['message'] and str(frame) in error['message']
+        for error in report['errors']
+    )
+    assert project == before
+    shot[FIELD]['items'][0]['position'] += 1
+    assert compile_project(project, store)['ready']
+    if sound == 'record' and endpoint == '尾帧':
+        shot.update(mode='first', last=None, simplePrompt='原声独立首帧')
+        shot[FIELD]['items'][0]['position'] = frame
+        assert compile_project(project, store)['ready']
+
+
+@pytest.mark.parametrize("percent,count,expected", [(29, 51, 15), (35, 91, 32), (9.2, 376, 35), (28.999999, 51, 14)])
+def test_percent_middle_uses_actual_half_up_threshold(percent, count, expected):
+    assert resolve_position("percent", percent, count) == expected
+
+
+def test_auto_audio_does_not_move_visible_end_and_next_reference_window():
+    from h3_audio_t8_pkg.director_keyframes import shot_clock
+    from h3_audio_t8_pkg.director_reference_scope import project_windows
+    shot = new_project()["doc"]["shots"][0]
+    shot.update(sound="record", audio="rec", start=.6, end=1.1, autoDuration=True)
+    following = dict(shot, id="next", sound="native", manualDuration=1)
+    before = deepcopy(shot)
+    assert shot_clock(shot)["requested_seconds"] == .5
+    assert project_windows([shot, following], {})["next"] == (12, 36)
+    assert before == shot
+    shot["end"] = 1.100001
+    assert shot_clock(shot)["delivery_trim_frames"] == 13
+    shot.update(start=.172, end=.547)
+    assert shot_clock(shot)["delivery_trim_frames"] == 9
+
+
+def test_percent_tie_actually_conflicts_with_frame_request(scene):
+    store, project, shot, images = scene
+    shot.update(manualDuration=51 / 24, duration=51 / 24)
+    shot[FIELD] = draft([entry(images[2]["id"], "percent", 29), entry(images[1]["id"], "frame", 15)])
+    result = compile_project(project, store)
+    assert not result["ready"] and any("都定位到帧15" in row["message"] for row in result["errors"])
+
+
+def test_enormous_json_clock_fails_as_invalid_input_not_overflow():
+    project = new_project()
+    project["doc"]["shots"][0]["manualDuration"] = 10**400
+    with pytest.raises(ValueError, match="manualDuration"):
+        validate_project(project)

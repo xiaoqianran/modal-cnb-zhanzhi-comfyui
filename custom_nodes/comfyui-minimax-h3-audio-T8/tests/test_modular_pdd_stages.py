@@ -16,6 +16,7 @@ from h3_audio_t8_pkg import pdd_advanced as pdd, sampling
 from h3_audio_t8_pkg.modular_sampling import pdd_stages as split, eav
 from h3_audio_t8_pkg.modular_sampling.results import sample_stage
 from h3_audio_t8_pkg.modular_sampling.storage import save_stage, load_stage
+from test_pdd_advanced import observe_native_pdd_heads
 from test_fast_h3_v2_core_sampler import model
 from test_modular_rf_restart import source_latent
 from test_progressive_sampling_runtime import conditioning
@@ -88,17 +89,10 @@ def test_original_pdd_window_parity_cold_hot_rebuilt_and_saved(stage, variant, e
 
 @pytest.mark.parametrize("stage", split.STAGES)
 def test_real_native_final_layer_consumes_absolute_32head_rows(stage, monkeypatch):
-    from comfy.ldm.minimax import model as native
-    original = native._pdd_head
-    seen = []
-    def observed(head, hidden, count, start, stop, shift):
-        seen.append((count, start, stop, shift))
-        return original(head, hidden, count, start, stop, shift)
-    monkeypatch.setattr(native, "_pdd_head", observed)
+    seen, expected = observe_native_pdd_heads(monkeypatch)
     args, _, runtime, _ = stage_inputs(stage, effects="relay_eav_apply")
     result = sample_stage(*args)[2]
-    expected = [(32, i * 4, (i + 1) * 4, shift) for i in range(args[-1].start, args[-1].end) for shift in (12., 3.)]
-    assert seen == expected
+    assert seen == expected(args[-1])
     assert result.verify()["portable_identity"] is True
     assert runtime.snapshot()["status"] == "observed_apply_exp"
     plain = sample_stage(*stage_inputs(stage, effects="none")[0])[2]
@@ -263,7 +257,15 @@ def test_legacy_dynamic_setup_retains_authenticated_real_injection_and_heads(mon
         assert bound.model_options["transformer_options"]["minimax_h3_pdd_final"] is head
         split.validate_stage(bound, sigmas, source_latent(), context)
         view, contract = split.project_identity(bound)
-        assert contract["dynamic"]["schema"] == "t8.modular-sampling.pdd-dynamic.v1"
+        dynamic = contract["dynamic"]
+        assert dynamic["schema"] == "t8.modular-sampling.pdd-dynamic.v2"
+        # Only the final-layer heads are supplied in this fixture.
+        assert dynamic["backbone"] == []
+        from h3_audio_t8_pkg.long_video_dual_identity import content_identity
+        assert dynamic["head"] == content_identity({
+            key: getattr(head, key) for key in
+            ("video_weight", "video_bias", "audio_weight", "audio_bias", "strength", "variant")
+        })
         assert not view.get_injections(pdd.PDD_INJECTION_KEY)
         assert bound.get_injections(pdd.PDD_INJECTION_KEY) == [injection]
     assert patched.get_attachment(split.KEY) is None

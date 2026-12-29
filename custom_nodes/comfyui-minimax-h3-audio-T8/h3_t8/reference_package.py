@@ -52,7 +52,12 @@ def tensor_record(value):
             or value.numel() * value.element_size() > MAX_BYTES
             or not bool(torch.isfinite(value).all())):
         raise ValueError("Reference tensors must be bounded finite CPU floating values")
-    raw = value.detach().contiguous().view(torch.uint8).numpy().tobytes()
+    # A singleton time dimension may have a non-unit stride even when
+    # is_contiguous() is true. Hash the logical contiguous sample sequence.
+    flat = value.detach().contiguous().view(-1)
+    if flat.stride(0) != 1:  # Even a flattened one-sample slice may keep its original stride.
+        flat = flat.clone(memory_format=torch.contiguous_format)
+    raw = flat.view(torch.uint8).numpy().tobytes()
     return {"shape": list(value.shape), "dtype": str(value.dtype), "bytes": len(raw),
             "sha256": hashlib.sha256(raw).hexdigest()}
 
@@ -266,10 +271,16 @@ def save_package(package, path, *, confirmed=False, allow_missing_grounding=Fals
         save_file(values, temporary, metadata={META_KEY: canonical(manifest)})
         with open(temporary, "r+b") as stream:
             os.fsync(stream.fileno())
+        # Hashing the new file alone can certify a bad write. Read it through
+        # the normal loader before publication, after releasing the write copy.
+        del values
+        checked = load_package(temporary, allow_missing_grounding=allow_missing_grounding)
+        if checked.manifest_json != canonical(manifest):
+            raise ValueError("Written reference package does not match the requested snapshot")
         os.link(temporary, path)  # Atomic new-file only; racing same name fails.
     finally:
         Path(temporary).unlink(missing_ok=True)  # Only this invocation's mkstemp.
-    return {"path": str(path), "sha256": file_sha(path), "manifest_sha256": manifest["sha256"],
+    return {"path": str(path), "sha256": checked.file_sha256, "manifest_sha256": manifest["sha256"],
             "saved": True, "automatic_accept": False}
 
 
@@ -299,15 +310,26 @@ def load_package(path, *, expected_sha256=None, allow_missing_grounding=False):
     if set(header) - {"__metadata__"} != set(manifest["tensors"]):
         raise ValueError("Unexpected tensor names in reference package")
     dtype_names = {"torch.float32": "F32", "torch.float16": "F16", "torch.bfloat16": "BF16"}
+    payload_size = path.stat().st_size - 8 - length
+    spans = []
     for name, record in manifest["tensors"].items():
         item = header[name]
         if (type(item) is not dict or item.get("shape") != record["shape"]
+                or any(type(dim) is not int for dim in item["shape"])
                 or item.get("dtype") != dtype_names[record["dtype"]]
                 or type(item.get("data_offsets")) is not list or len(item["data_offsets"]) != 2
                 or any(type(v) is not int for v in item["data_offsets"])
-                or not 0 <= item["data_offsets"][0] <= item["data_offsets"][1] <= path.stat().st_size - 8 - length
+                or not 0 <= item["data_offsets"][0] <= item["data_offsets"][1] <= payload_size
                 or item["data_offsets"][1] - item["data_offsets"][0] != record["bytes"]):
             raise ValueError("Reference safetensors shape/dtype/offset differs from manifest")
+        spans.append(item["data_offsets"])
+    cursor = 0
+    for start, stop in sorted(spans):
+        if start != cursor:
+            raise ValueError("Reference tensor offsets overlap or leave a gap")
+        cursor = stop
+    if cursor != payload_size:
+        raise ValueError("Reference tensor offsets do not cover the payload")
     with safe_open(path, framework="pt", device="cpu") as stream:
         values = {name: stream.get_tensor(name).clone() for name in manifest["tensors"]}
     if file_sha(path) != actual_sha:

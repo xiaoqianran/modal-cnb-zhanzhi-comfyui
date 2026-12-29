@@ -21,6 +21,9 @@ export const MULTITRACK_TASK_MODES = ['default', 'ref', 'edit', 'l2v', 'passthro
 export const MULTITRACK_DEFAULT_TASK_MODE: MultiTrackTaskMode = 'default'
 export const MULTITRACK_CONTINUITY_MODES = ['shot', 'context', 'context_drift', 'context_window'] as const
 export const MULTITRACK_DEFAULT_CONTINUITY_MODE: MultiTrackContinuityMode = 'shot'
+export const MULTITRACK_CONTEXT_OVERLAP_OPTIONS = [5, 22, 39, 56, 73, 90] as const
+export type MultiTrackContextOverlapFrames = (typeof MULTITRACK_CONTEXT_OVERLAP_OPTIONS)[number]
+export const MULTITRACK_DEFAULT_CONTEXT_OVERLAP_FRAMES: MultiTrackContextOverlapFrames = 22
 export const MULTITRACK_REF_IMAGE_SIZES = ['match', 'max'] as const
 export const MULTITRACK_DEFAULT_REF_IMAGE_SIZE: MultiTrackRefImageSize = 'match'
 export const MULTITRACK_DEFAULT_VOLUME_DB = 0
@@ -497,16 +500,47 @@ function normalizeRefImageSize(value: unknown): MultiTrackRefImageSize {
     : MULTITRACK_DEFAULT_REF_IMAGE_SIZE
 }
 
+export function normalizeContextOverlapFrames(value: unknown): MultiTrackContextOverlapFrames {
+  if (typeof value === 'number' && Number.isInteger(value)) {
+    const exact = MULTITRACK_CONTEXT_OVERLAP_OPTIONS.find((option) => option === value)
+    if (exact !== undefined) return exact
+  }
+  return MULTITRACK_DEFAULT_CONTEXT_OVERLAP_FRAMES
+}
+
+export function isContextOverlapContinuityMode(mode: MultiTrackContinuityMode | undefined): boolean {
+  return mode === 'context' || mode === 'context_drift' || mode === 'context_swap'
+}
+
+export function isJointTask(segment: MultiTrackSegment, next?: MultiTrackSegment): boolean {
+  return segment.content.task_mode !== 'passthrough' && (
+    segment.content.joint_decode === true || (
+      next?.content.joint_decode === true && next.content.task_mode !== 'passthrough'
+      && isContextOverlapContinuityMode(next.content.continuity_mode)
+    )
+  )
+}
+
+export function formatJointTaskLabel(
+  baseLabel: string | number,
+  jointDecode: boolean | undefined,
+  t: (key: string, params?: Record<string, string | number>) => string,
+): string | number {
+  return jointDecode === true ? t('multitrack.jointTaskSuffix', { n: baseLabel }) : baseLabel
+}
+
 export function getInheritedTaskSegmentContent(
   segments: MultiTrackSegment[],
   startFrame: number,
   fallbackTaskMode: MultiTrackTaskMode = MULTITRACK_DEFAULT_TASK_MODE,
-): Pick<MultiTrackSegmentContent, 'task_mode' | 'system_prompt' | 'continuity_mode' | 'ref_image_size'> {
+): Pick<MultiTrackSegmentContent, 'task_mode' | 'system_prompt' | 'continuity_mode' | 'ref_image_size' | 'context_overlap_frames' | 'joint_decode'> {
   const previousSegment = segments
     .filter((segment) => segment.start_frame < startFrame)
     .sort((left, right) => right.start_frame - left.start_frame)[0]
   const systemPrompt = previousSegment?.content.system_prompt
   const previousContinuity = previousSegment?.content.continuity_mode
+  const previousOverlap = previousSegment?.content.context_overlap_frames
+  const previousJointDecode = previousSegment?.content.joint_decode
 
   return {
     task_mode: previousSegment?.content.task_mode ?? fallbackTaskMode,
@@ -515,6 +549,8 @@ export function getInheritedTaskSegmentContent(
       : previousContinuity ?? MULTITRACK_DEFAULT_CONTINUITY_MODE,
     ref_image_size: previousSegment?.content.ref_image_size ?? MULTITRACK_DEFAULT_REF_IMAGE_SIZE,
     ...(systemPrompt ? { system_prompt: systemPrompt } : {}),
+    ...(previousOverlap !== undefined ? { context_overlap_frames: normalizeContextOverlapFrames(previousOverlap) } : {}),
+    ...(typeof previousJointDecode === 'boolean' ? { joint_decode: previousJointDecode } : {}),
   }
 }
 
@@ -1142,6 +1178,7 @@ export interface ActivePreviewVideoSegment {
   trackId: string
   segment: MultiTrackSegment
   localTime: number
+  referenceSample?: { fps: number; frame: number; baseFps: number; baseFrame: number; sourceTime: number }
 }
 
 function segmentContainsTime(segment: MultiTrackSegment, time: number): boolean {
@@ -1159,35 +1196,122 @@ function segmentSourceFrame(segment: MultiTrackSegment, currentFrame: number): n
   return Math.max(0, currentFrame - (segment.origin_start_frame ?? segment.start_frame))
 }
 
+export function getReferenceSampleRate(content: MultiTrackSegmentContent, outputFps: number): number | undefined {
+  if (content.reference_fps === undefined && content.reference_interval === undefined) return
+  return content.reference_fps ?? outputFps
+}
+
+function referenceSourceRange(segment: MultiTrackSegment, outputFps: number) {
+  return segment.content.reference_source_range ?? {
+    start: segmentSourceFrame(segment, segment.start_frame) / outputFps,
+    end: segmentSourceFrame(segment, segment.end_frame) / outputFps,
+  }
+}
+
+function referenceCeil(value: number): number {
+  return Math.ceil(value - Number.EPSILON * Math.max(1, Math.abs(value)) * 4)
+}
+
+function referenceVideoTiming(segment: MultiTrackSegment, outputFps: number) {
+  const fps = getReferenceSampleRate(segment.content, outputFps)
+  if (fps === undefined) return
+  const range = referenceSourceRange(segment, outputFps)
+  const stride = segment.content.reference_interval ?? 1
+  const first = referenceCeil(range.start * fps)
+  const count = Math.max(0, Math.ceil((referenceCeil(range.end * fps) - first) / stride))
+  return { fps, stride, range, first, count }
+}
+
+export function getReferenceVideoSample(segment: MultiTrackSegment, currentFrame: number, outputFps: number) {
+  const timing = referenceVideoTiming(segment, outputFps)
+  if (!timing?.count) return
+  const { fps, stride, first, count } = timing
+  const frame = Math.min(count - 1, Math.max(0, Math.floor((currentFrame - segment.start_frame) * fps / outputFps)))
+  const baseFrame = first + frame * stride
+  return { fps, frame, baseFps: fps, baseFrame, sourceTime: baseFrame / fps }
+}
+
+/** Translate a presentation boundary to a source trim boundary. */
+export function getReferenceSourceBoundary(segment: MultiTrackSegment, frame: number, outputFps: number): number {
+  const timing = referenceVideoTiming(segment, outputFps)
+  if (!timing?.count) return referenceSourceRange(segment, outputFps).start
+  const { fps, stride, first, count, range } = timing
+  const index = referenceCeil((frame - segment.start_frame) * fps / outputFps)
+  if (index === 0) return range.start
+  if (index === count) return range.end
+  return Math.max(0, Math.min(segment.content.duration ?? Infinity, (first + index * stride) / fps))
+}
+
+export function reconcileReferenceVideoTiming(data: TrackData, format?: string): TrackData {
+  if (!format) return data
+  let changed = false
+  const tracks = data.tracks.map((track) => {
+    if (track.type !== 'video') return track
+    let cursor = 0
+    let resized = false
+    const segments = track.segments.map((segment) => {
+      const { content } = segment
+      const timing = format === 'MiniMax' && track.audio_locked !== true
+        ? referenceVideoTiming(segment, data.frame_rate)
+        : undefined
+      const sourceRange = timing?.range ?? content.reference_source_range
+      if (sourceRange) {
+        const duration = timing
+          ? timing.count / timing.fps
+          : sourceRange.end - sourceRange.start
+        const end = segment.start_frame + Math.max(1, Math.round(duration * data.frame_rate))
+        const origin = segment.start_frame - Math.round(sourceRange.start * data.frame_rate)
+        if (end !== segment.end_frame || sourceRange !== content.reference_source_range
+          || (segment.origin_start_frame ?? segment.start_frame) !== origin) {
+          resized ||= end !== segment.end_frame
+          changed = true
+          segment = {
+            ...segment,
+            end_frame: end,
+            origin_start_frame: origin,
+            content: { ...content, reference_source_range: sourceRange },
+          }
+        }
+      }
+      if (resized && segment.start_frame < cursor) {
+        changed = true
+        segment = repositionSegment(segment, cursor, cursor + segmentDuration(segment))
+      }
+      cursor = Math.max(cursor, segment.end_frame)
+      return segment
+    })
+    return { ...track, segments }
+  })
+  if (!changed) return data
+  const syncedTracks = syncMatchingTasksToPrimaryVideoTrack(data.tracks, tracks)
+  return { ...data, tracks: syncedTracks, total_length: calculateTotalLength(syncedTracks, data.frame_rate) }
+}
+
 export function getActivePreviewVideoSegment(
   data: TrackData,
   currentTime: number,
   selectedSegmentId: string | null,
+  format?: string,
 ): ActivePreviewVideoSegment | null {
   const currentFrame = getMultiTrackPreviewFrame(data, currentTime)
-  const videoTracks = data.tracks.filter((track) => track.type === 'video')
-  if (selectedSegmentId) {
-    for (const track of videoTracks) {
-      const segment = track.segments.find((item) => item.id === selectedSegmentId)
-      if (!segment || segment.content.media_type !== 'video' || !segmentContainsTime(segment, currentFrame)) continue
-      return {
-        trackId: track.id,
-        segment,
-        localTime: frameToSeconds(segmentSourceFrame(segment, currentFrame), data.frame_rate),
-      }
-    }
-    return null
-  }
-
-  for (const track of videoTracks) {
+  for (const track of data.tracks) {
+    if (track.type !== 'video') continue
     const segment = track.segments.find((item) => (
-      item.content.media_type === 'video' && segmentContainsTime(item, currentFrame)
+      (!selectedSegmentId || selectedSegmentId === item.id)
+      && item.content.media_type === 'video' && segmentContainsTime(item, currentFrame)
     ))
     if (!segment) continue
+    const sourceFrame = segmentSourceFrame(segment, currentFrame)
+    const referenceSample = format === 'MiniMax' && track.audio_locked !== true
+      ? getReferenceVideoSample(segment, currentFrame, data.frame_rate)
+      : undefined
+    if (referenceSample) {
+      return { trackId: track.id, segment, localTime: referenceSample.baseFrame / referenceSample.baseFps, referenceSample }
+    }
     return {
       trackId: track.id,
       segment,
-      localTime: frameToSeconds(segmentSourceFrame(segment, currentFrame), data.frame_rate),
+      localTime: frameToSeconds(sourceFrame, data.frame_rate),
     }
   }
   return null
@@ -1732,6 +1856,19 @@ function normalizeLegacySegment(segment: LegacyMultiTrackSegment): MultiTrackSeg
     volume_db: normalizedVolumeDb(segment.content.volume_db),
   } as MultiTrackSegment['content'] & { audio_locked?: unknown }
   delete content.audio_locked
+  if (content.media_type !== 'video' || typeof content.reference_fps !== 'number'
+    || !Number.isFinite(content.reference_fps) || content.reference_fps < 1) {
+    delete content.reference_fps
+  }
+  if (content.media_type !== 'video' || !Number.isSafeInteger(content.reference_interval)
+    || (content.reference_interval ?? 1) <= 1) {
+    delete content.reference_interval
+  }
+  const range = content.reference_source_range
+  if (content.media_type !== 'video' || !range || !Number.isFinite(range.start)
+    || !Number.isFinite(range.end) || range.start < 0 || range.end <= range.start) {
+    delete content.reference_source_range
+  }
   if (content.media_type === 'audio' || content.media_type === 'video') {
     content.shared_reference = content.shared_reference === true || content.speaker_reference === true
   }
@@ -1772,6 +1909,21 @@ function normalizeTaskSegmentContent(content: MultiTrackSegment['content']): Mul
     continuity_mode: normalizeContinuityMode(content.continuity_mode),
     ref_image_size: normalizeRefImageSize(content.ref_image_size),
     images: Array.isArray(content.images) ? content.images : [],
+  }
+  // Older Tela workflows stored the overlap as context_length.
+  const overlap = content.context_overlap_frames ?? (
+    content.context_length === undefined ? undefined : Number(content.context_length)
+  )
+  delete normalized.context_length
+  if (overlap !== undefined) {
+    normalized.context_overlap_frames = normalizeContextOverlapFrames(overlap)
+  } else {
+    delete normalized.context_overlap_frames
+  }
+  if (content.joint_decode !== undefined) {
+    normalized.joint_decode = content.joint_decode === true
+  } else {
+    delete normalized.joint_decode
   }
   if (normalized.user_prompt === undefined && typeof normalized.text === 'string') {
     normalized.user_prompt = normalized.text

@@ -55,7 +55,7 @@ from .NodeBasic.set_location import *
 from .NodeBasic.mask_human import *
 from .NodeChx.sum_text_yaml import *
 from .NodeChx.edit_imge import*
-from .NodeChx.Qwen_Image2 import sum_QwenImage2, sum_qwenImage21, sum_H3ImageEdit
+from .NodeChx.Qwen_Image2 import sum_QwenImage2, sum_qwenImage21, sum_text_clip_Generate, sum_Ref_Mul_Latent, sum_H3ImageEdit
 from .NodeChx.execution_time import ExecutionTime
 from .NodeChx.KandinskySR.KandinskySR import fx_KandinskySR
 
@@ -117,6 +117,8 @@ NODE_CLASS_MAPPINGS= {
 "sum_stack_QwenEditPlus":sum_stack_QwenEditPlus,
 "sum_QwenImage2": sum_QwenImage2,
 "sum_qwenImage21": sum_qwenImage21,
+"sum_text_clip_Generate": sum_text_clip_Generate,
+"sum_Ref_Mul_Latent": sum_Ref_Mul_Latent,
 "sum_H3ImageEdit": sum_H3ImageEdit,
 "sum_stack_flux2_Klein": sum_stack_flux2_Klein,
 "sum_Flux3_Image": sum_Flux3_Image,
@@ -292,6 +294,8 @@ NODE_CLASS_MAPPINGS= {
 "CN_preset1_Unpack": Unpack_CN,
 "photoshop_preset_pack": photoshop_preset,
 "photoshop_preset_Unpack": Unpack_photoshop,
+"pipe_pack": pipe_pack,
+"pipe_unpack": pipe_unpack,
 "unpack_box2": unpack_box2,
 
 
@@ -683,6 +687,7 @@ NODE_CLASS_MAPPINGS= {
 "flow_AutoShutdown": flow_AutoShutdown,   
 "flow_tensor_Unify":flow_tensor_Unify, 
 "flow_ChangeDetector":flow_ChangeDetector,
+"flow_team_control":flow_team_control,
 
 #----------------------外部导入节点-register-----------------------
 

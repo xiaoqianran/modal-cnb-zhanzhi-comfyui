@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import ExitStack, contextmanager
 from fractions import Fraction
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -21,7 +22,7 @@ from .ffmpeg_utils import resolve_ffmpeg
 
 ANALYSIS_SCHEMA = 't8.director.mix_analysis.v1'
 RENDER_SCHEMA = 't8.director.mix_render.v1'
-PCM_POLICY = 'continuous_decoded_samples_stereo_48k_s16le_v2'
+PCM_POLICY = 'continuous_decoded_samples_stereo_48k_s16le_v3'
 _HEX = re.compile(r'^[0-9a-f]{64}$')
 _CACHE_LOCK = threading.RLock()
 _PCM_BYTES = 4
@@ -69,6 +70,22 @@ def _verified_pcm(store, receipt):
     return path
 
 
+def _publish_audio(staged, target, index, row, digest):
+    """Called under _CACHE_LOCK. A failed receipt must not block every retry."""
+    before = staged.stat()
+    if target.exists() or index.exists():
+        raise FileExistsError('固定音源或试听已存在，不覆盖')
+    staged.replace(target)
+    try:
+        atomic_json(index,row)
+    except OSError:
+        # Only undo our own uncommitted bytes, never a changed or sealed file.
+        if (not index.exists() and target.is_file()
+                and os.path.samestat(before,target.stat()) and file_sha(target)==digest):
+            target.unlink()
+        raise
+
+
 def _pcm_cache(store, key, provenance, build):
     index, target = (_cache(store,key,ext) for ext in ('json','s16'))
     with _CACHE_LOCK:
@@ -88,8 +105,7 @@ def _pcm_cache(store, key, provenance, build):
             record = _sealed({'schema':'t8.director.mix_source.v1','key':key,'provenance':provenance,
                               **_wave_info(candidate),'rate':RATE,'channels':2,'clock':clock,
                               'pcm_sha256':file_sha(candidate)})
-            candidate.replace(target)
-            atomic_json(index,record)
+            _publish_audio(candidate,target,index,record,record['pcm_sha256'])
         return record
 
 
@@ -204,8 +220,6 @@ def prepare(store,owner,film_id,analysis_id,value):
     # A single fixed WAV has a format limit, independent of input media sizes.
     if not 1<=cursor*HOP<=(0xFFFFFFFF-36)//_PCM_BYTES:
         raise ValueError('整片 PCM 超出标准 WAV 容量，请按段混音')
-    if shutil.disk_usage(store.root).free < 2*cursor*HOP*_PCM_BYTES+64*1024**2:
-        raise ValueError('可用空间不足以保存固定 PCM 与试听文件')
     declared = {row['id']:row for row in project['assets']}
     bound = {}
     for role in ('dialogue','music'):
@@ -227,7 +241,12 @@ def prepare(store,owner,film_id,analysis_id,value):
             row = analysis(store,owner,film_id,analysis_id)
             if row['request_sha256']!=request_sha:
                 raise ValueError('此波形识别号已与另一组音源绑定')
+            for receipt in row['tracks'].values():
+                _verified_pcm(store,receipt)
             return row
+        # Reading an existing verified analysis allocates no new PCM or WAV.
+        if shutil.disk_usage(store.root).free < 2*cursor*HOP*_PCM_BYTES+64*1024**2:
+            raise ValueError('可用空间不足以保存固定 PCM 与试听文件')
         executable = resolve_ffmpeg()
         tracks = {'original':_original(store,manifest,executable)}
         for role, registered in bound.items():
@@ -279,8 +298,7 @@ def render(store, owner, film_id, analysis_id, render_id, value):
             row = _sealed({'schema':RENDER_SCHEMA,'id':render_id,'analysis_id':analysis_id,
                            'analysis_sha256':source['sha256'],'film_sha256':source['film_sha256'],
                            'request_sha256':request_sha,'recipe':value['recipe'],'wav_sha256':file_sha(scratch),**signal})
-            scratch.replace(audio)
-            atomic_json(index,row)
+            _publish_audio(scratch,audio,index,row,row['wav_sha256'])
         return row
 
 

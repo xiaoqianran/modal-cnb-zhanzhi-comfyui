@@ -1890,7 +1890,7 @@ class LoadImageOutput(LoadImage):
 
 
 class ImageScale:
-    upscale_methods = ["nearest-exact", "bilinear", "area", "bicubic", "lanczos"]
+    upscale_methods = ["nearest-exact", "bilinear", "area", "bicubic", "lanczos", "ravu"]
     crop_methods = ["disabled", "center"]
 
     @classmethod
@@ -1923,7 +1923,7 @@ class ImageScale:
 
 class ImageScaleBy:
     ESSENTIALS_CATEGORY = "Image Tools"
-    upscale_methods = ["nearest-exact", "bilinear", "area", "bicubic", "lanczos"]
+    upscale_methods = ["nearest-exact", "bilinear", "area", "bicubic", "lanczos", "ravu"]
 
     @classmethod
     def INPUT_TYPES(s):
@@ -2417,6 +2417,7 @@ async def init_builtin_extra_nodes():
         "nodes_latent.py",
         "nodes_hypernetwork.py",
         "nodes_upscale_model.py",
+        "nodes_ravu.py",
         "nodes_post_processing.py",
         "nodes_mask.py",
         "nodes_compositing.py",
@@ -2512,6 +2513,7 @@ async def init_builtin_extra_nodes():
         "nodes_sparse_attention.py",
         "nodes_audio_encoder.py",
         "nodes_rope.py",
+        "nodes_seamless.py",
         "nodes_logic.py",
         "nodes_resolution.py",
         "nodes_nop.py",
@@ -2524,12 +2526,14 @@ async def init_builtin_extra_nodes():
         "nodes_lora_debug.py",
         "nodes_textgen.py",
         "nodes_model_state.py",
+        "nodes_chat.py",
         "nodes_text_overlay.py",
         "nodes_color.py",
         "nodes_toolkit.py",
         "nodes_replacements.py",
         "nodes_nag.py",
         "nodes_trellis2.py",
+        "nodes_direct3d_v3.py",
         "nodes_mesh_postprocess.py",
         "nodes_ultratex.py",
         "nodes_sdpose.py",

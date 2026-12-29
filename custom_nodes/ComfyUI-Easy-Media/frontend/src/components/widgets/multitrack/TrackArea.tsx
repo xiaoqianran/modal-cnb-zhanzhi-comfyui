@@ -7,6 +7,7 @@ import { uploadInputMediaFile } from '@/lib/media-upload'
 import { uploadTaskImageFile } from '@/lib/task-image-utils'
 import { invalidateMediaListCache } from '@/stores/media-list-store'
 import {
+  isJointTask,
   getSegmentDragPlaceholder,
   getSegmentDragPreviewSegments,
   getMultiTrackTrackHeight,
@@ -697,6 +698,7 @@ export function TrackArea({
                   key={segment.id}
                   trackType={track.type}
                   segmentIndex={index}
+                  jointDecode={track.type === 'task' && isJointTask(segment, track.segments[index + 1])}
                   taskLabel={track.type === 'task' ? taskLabels?.get(segment.id) : undefined}
                   segment={previewSegment(segment)}
                   totalLength={data.total_length}
@@ -735,6 +737,7 @@ export function TrackArea({
                       totalLength={data.total_length}
                       width={playableWidth}
                       ariaLabel={t('multitrack.addTaskSegment')}
+                      data-multitrack-guide-target="add-task"
                       onClick={() => onAddTaskSegment(track.id, gap.startFrame, gap.endFrame)}
                     />
                   ))}
@@ -750,6 +753,7 @@ export function TrackArea({
                       transform: 'translateY(-50%)',
                     }}
                     aria-label={t('multitrack.addTaskSegment')}
+                    data-multitrack-guide-target="add-task"
                     onClick={(event) => {
                       event.stopPropagation()
                       onAddTaskSegment(track.id)
@@ -798,6 +802,7 @@ export function TrackArea({
               className="h-6 w-6 cursor-pointer disabled:cursor-not-allowed"
               disabled={videoTrackLimitReached}
               aria-label={t('multitrack.addVideoTrack')}
+              data-multitrack-guide-target="new-video-track"
               onClick={() => onAddTrack('video')}
             >
               <Film className="h-3.5 w-3.5" />
@@ -814,6 +819,7 @@ export function TrackArea({
               className="h-6 w-6 cursor-pointer disabled:cursor-not-allowed"
               disabled={audioTrackLimitReached}
               aria-label={t('multitrack.addAudioTrack')}
+              data-multitrack-guide-target="new-audio-track"
               onClick={() => onAddTrack('audio')}
             >
               <Music2 className="h-3.5 w-3.5" />

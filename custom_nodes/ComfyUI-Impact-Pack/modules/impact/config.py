@@ -2,7 +2,7 @@ import configparser
 import logging
 import os
 
-version_code = [9, 5]
+version_code = [9, 7, 2]
 version = f"V{version_code[0]}.{version_code[1]}" + (f'.{version_code[2]}' if len(version_code) > 2 else '')
 
 my_path = os.path.dirname(__file__)
@@ -33,14 +33,20 @@ def write_config():
                             'gpu_gaussian_blur': str(get_config()['gpu_gaussian_blur']),
                             'wildcard_cache_limit_mb': str(get_config()['wildcard_cache_limit_mb']),
                         }
-    with open(config_path, 'w') as configfile:
+    with open(config_path, 'w', encoding='utf-8') as configfile:
         config.write(configfile)
 
 
 def read_config():
     try:
         config = configparser.ConfigParser()
-        config.read(config_path)
+        try:
+            # utf-8-sig also accepts a file saved as "UTF-8 with BOM" by Windows editors
+            config.read(config_path, encoding='utf-8-sig')
+        except UnicodeDecodeError:
+            # an impact-pack.ini written before the encoding was fixed uses the locale encoding
+            config = configparser.ConfigParser()
+            config.read(config_path)
         default_conf = config['default']
 
         custom_wildcards_path = default_conf.get('custom_wildcards', '').strip('\'"')

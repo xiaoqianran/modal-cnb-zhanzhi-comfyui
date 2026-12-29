@@ -101,6 +101,8 @@ The first segment starts in Shot mode. Set subsequent segments individually or s
 
 To create a Context Window group, select consecutive tasks and choose **Context Window**. The first selected task starts the group, and all selected tasks except the last must have the same duration. The editor labels a group as `1`, `1-2`, `1-3`, and the project runs it as segment `1`. If you split a saved group and queue a later segment, the project tells you which segment to regenerate from. Context Window supports Single and Dual sampling and requires a ComfyUI build with `MiniMaxH3ContextWindows`.
 
+The controls below the prompt apply to the entire window group. **Motion continuation** defaults to 70% of the active sampling steps. Set it to 0% to sample the overlapping windows jointly from the start. **Context overlap** defaults to 39 frames and follows H3's 5, 22, 39, 56… frame grid. ComfyUI limits the effective overlap for short windows.
+
 #### 2. MultiTrack Project: Encoding, Sampling, and Segment Loops
 
 Connect the editor's `TRACKS_INFO` to `tracks_info`, then connect a `model_loader` containing the H3 model, CLIP, video VAE, and audio VAE. The node automatically expands the tasks in sequence, so no manual segment-index loop is needed:
@@ -218,11 +220,26 @@ Both nodes offload ComfyUI's loaded models and clear allocator caches before loc
 
 `easy multitrackProject` manages segment-by-segment generation for MiniMax H3 projects. The editor's dimensions are the **first-pass dimensions**; dual sampling scales up from this size for the second pass. Project files are stored in `ComfyUI/output/easy_media/projects/<project_name>/`, including segment media, project records, and context latents for continuation.
 
+#### Local Tela loaders
+
+On an NVIDIA host running Windows or Linux x86-64, connect `easy telaLoader` → optional `easy telaLoraLoader` nodes → `easy multitrackProject` (`model_loader`). Both loaders output the FastUse-compatible `FAST_MODEL_LOADER` type with a Tela v1 descriptor. FastUse is optional.
+
+1. Click **Install**, use the folder button to choose a directory on the ComfyUI host or enter an absolute path (e.g. `D:\AI\Tela` or `/opt/tela`), and choose CUDA 12.8 or 13.4. The archive can come from GitHub or gh-proxy.com (CN). Version and SHA-256 metadata always come from the GitHub API. Install weights separately. For an existing installation, click the folder icon next to Tela and save the absolute path to the installation directory, bin directory or executable on the ComfyUI host. The path stays in the host profile. Alternatively, set `EASY_MEDIA_TELA_EXECUTABLE` to the absolute executable path or put `tela` on PATH before first use.
+2. Select an H3 diffusion model, text encoder, video VAE and audio VAE. Place diffusion and LoRA safetensors files directly in `models/diffusion_models/` and `models/loras/`. Diffusion `auto` matches filenames containing both `minimax` and `h3` in that directory. It prefers INT8, then NVFP4 (CUDA capability 12.0 or 12.1 only), then INT4/W4A4, then other matches. Ties use filename order. The encoder and VAE menus offer `auto` only when matching [Tela default files](https://github.com/sfumato-ai/tela/blob/v0.5.26/docs/cli.md#L58-L67) are present locally. Otherwise select each file manually. The selected video VAE handles both encoding and decoding. Both sampling stages share the main branch. Spark defaults to `off`. Choose `on` to enable sparse attention without restarting Tela.
+3. Click **Start** or queue the project to start automatically. The panel shows the process ID, version and free VRAM. Stop the process before changing base weights or updating. Freeing VRAM leaves the process running. Chain LoRAs without restarting. Set strength to 0 to skip a LoRA.
+4. The dedicated `easy-media` profile defaults to `127.0.0.1:8766` in `~/.config/tela/profiles.json` (override with `TELA_PROFILES_FILE`). The installer downloads and extracts files in your selected directory, then saves the location after installation succeeds. You can change it on the next update. Older versions stay in their original folders.
+
+**Updating Tela.** If a transfer fails or the size or SHA-256 check fails, the installer removes the partial archive and tries the remaining sources. Click **Cancel** to stop the download. When the installed version matches or exceeds the latest release, ComfyUI asks before downloading again. Confirming installs the latest release in a separate directory and switches the profile to it.
+
+**Choose the base model with FastUse.** Connect the first output of `easy telaLoader` (**Tela service config**) to the **开始加载** input of `fast h3Loader`. Connect the H3 loader to MultiTrack Project directly or through LoRA loaders. Choose a single diffusion model in H3 and set the text encoder, both VAEs, Spark and Spectral in Tela Loader. Queue the project to start Tela automatically. Stop the engine before switching weights. The panel shows the local version when available even while stopped.
+
+**Tela live preview.** When you run a project from ComfyUI with [Tela v0.5.26](https://github.com/sfumato-ai/tela/releases/tag/v0.5.26) or later, the project node automatically refreshes a still image and shows the current sampling step. Click the image to pause updates or jump back to the latest frame. Rendering continues while paused. Tela v0.5.23–0.5.25 shows job progress only.
+
 #### Encoding and Sampling
 
 1. **Read and encode the task:** Load its prompts and media, build conditioning for text-to-video, first/last frames, last-frame-only, or multimedia references according to the task mode, and create audio/video latents. When audio is locked, encode it and apply sampling constraints.
 2. **First pass:** Both `sampling_mode = single` and `dual` generate at the editor's configured dimensions. The first-pass size is not reduced based on `upscale_by`.
-3. **Upscale and second pass (`dual` only):** Multiply each configured dimension by `upscale_by`, then align to the nearest multiple of 32 using `round(dimension * upscale_by / 32) * 32`. Upscale the first-pass video latent to this size, recombine it with the audio latent, and sample again. Rebuild reference conditioning when dimensions change. Setting `upscale_by = 1.000` skips resizing but still allows a second pass.
+3. **Upscale and second pass (`dual` only):** Multiply each configured dimension by `upscale_by`, then align to the nearest multiple of 32 using `round(dimension * upscale_by / 32) * 32`. Upscale the first-pass video latent to this size, recombine it with the audio latent, and sample again. Dual reuses reference conditioning and rebuilds canvas-sized keyframes when dimensions change. Setting `upscale_by = 1.000` skips resizing but still allows a second pass.
 4. **Decode and save:** Decode video and audio. For Context segments, trim the repeated guide prefix and extra trailing frames required by the temporal grid before saving the segment.
 5. **Continue to the next segment:** Save context and project records, then process subsequent tasks automatically. Shot starts a new shot; Context inherits the previous segment. Finally, output `PROJECT_NAME` for the combine node.
 
@@ -231,13 +248,18 @@ Both nodes offload ComfyUI's loaded models and clear allocator caches before loc
 | `model_loader` | First-pass H3 model and shared CLIP, video VAE, and audio VAE; video projects also require the audio VAE |
 | `model_loader_2nd` | Optional second-pass H3 model; defaults to the first-pass model. Even when connected, encoding and VAEs still come from the first-pass loader |
 | `sampling_plan` | Built-in presets such as `ultra_light`, `light`, `medium`, and `high` select samplers and sigmas for Turbo / non-Turbo models; use `custom` for manual settings |
-| `sampling_mode` | `single`, `dual`, or `selflift`; SelfLift expands `transition_ratio`, `lowres_scale`, and the optional `highres_tiling` switch. Pixel/VAE correction is disabled for ordinary segments and uses an internal conservative preset for context continuation. SelfLift also saves separate low- and high-resolution context lineages |
+| `ref2va_mode` | `auto` (default) uses CodecOPSD only when the segment has a reference video and `codecopsd-codec` is available. Otherwise it uses native H3. `native` always uses H3. `custom` exposes the three switches below. |
+| `enable_codecopsd` | Resize references and prune tokens. Requires `codecopsd-codec` and FFmpeg with libx264. The upstream node pack is optional. Connect the CodecOPSD LoRA separately to accelerate denoising. |
+| `vlm_bf16` | Use BF16 for Qwen3-VL activations on supported devices, even with native H3. VAE precision stays unchanged. |
+| `disable_ref_cache` | Re-encode references on each run while keeping the media loading cache. |
+| `sampling_mode` | `single`, `dual`, `selflift` or `passthrough`. SelfLift exposes `transition_ratio` and `lowres_scale` and saves separate low- and high-resolution context. Passthrough uses timeline video without sampling. |
+| `enabled_tiling` | For Dual and SelfLift high-resolution sampling, select `true` to set `tile_count` from 2 to 8. Defaults to `false`. |
 | `sampler` / `sigmas` | Connect both to override first-pass sampling. Second-pass overrides use `sampler_2nd` / `sigmas_2nd`, also as a pair. `custom` requires both inputs for every sampling pass that runs |
-| `upscale_by` | Second-pass scale relative to the editor dimensions; default `1.250`, three decimal places, step `0.001` |
+| `upscale_by` | Second-pass scale relative to the editor dimensions; default `1.400`, three decimal places, step `0.001` |
 | `disable_2nd_noise` | Disables added second-pass noise; it does not skip the second pass |
 | `1st_pass_only` | In `dual` mode, runs and checkpoints **only the first pass of the first selected segment**. Disable it on the next run to resume that segment at the second pass |
 
-Alignment uses Python `round`, matching [the H3 latent upscaler](https://github.com/LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler/blob/main/nodes/minimax_h3_latent_upscaler_3d.py); it is not always upward, and exact ties round to the even integer. For example, `1344 × 768` at `1.250` becomes `1680 × 960` before alignment and **`1664 × 960`** for the second pass. Both upscaling paths use this size, and project records and combined exports retain the resulting dimensions. Single-pass generation and first-pass-only previews keep the editor dimensions; audio-only projects (`32 × 32`) do not upscale. Existing workflows retain their saved multiplier rather than automatically adopting the new default.
+Alignment uses Python `round`, matching [the H3 latent upscaler](https://github.com/LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler/blob/main/nodes/minimax_h3_latent_upscaler_3d.py); it is not always upward, and exact ties round to the even integer. For example, `1344 × 768` at `1.400` becomes `1881.6 × 1075.2` before alignment and **`1888 × 1088`** for the second pass. Both upscaling paths use this size, and project records and combined exports retain the resulting dimensions. Single-pass generation and first-pass-only previews keep the editor dimensions; audio-only projects (`32 × 32`) do not upscale. Existing workflows retain their saved multiplier rather than automatically adopting the new default.
 
 To customize presets, copy [h3_sample.json.example](./presets/h3_sample.json.example) to `presets/h3_sample.json` and edit it. **The current built-in dual-sampling presets use separate first- and second-pass sigma schedules.** Do not assume that `light` always splits sigmas and leaves the first pass incomplete. A custom preset with `split_step` explicitly splits one sigma schedule across both passes. Existing custom files take precedence, so review your configuration after upgrading.
 
@@ -289,11 +311,13 @@ If the next segment needs a specific new framing rather than whatever the previo
 
 **Automatic application:** when `MultiTrack Task Output` builds a prompt with the default MiniMax reference-mode system prompt, it appends these rules, the incoming ones when the segment is not first and uses `context`, and the outgoing ones when the next segment uses `context`. They reach a rewriting LLM only through the `api` and `llm` prompt formats, because `default` and `promptRelay` do not output a system prompt. Custom system prompts, the base T2VA / I2VA / FL2VA / L2VA prompt, edit mode, and `context_drift` (including the legacy `context_swap`) are left unchanged.
 
-**Timestamps:** Easy Media does not shift prompt timestamps. They are read against the generated clip, which starts 0.92 s before the saved segment, so `[Shot 2] At 00:03.000` is expected to appear about 2.1 s into the saved file. Frames generated beyond the required length are discarded.
+**Timestamps.** Write shot cues from the start of the saved segment. For example, `[Shot 2] At 00:03.000` targets 3 seconds into that clip. MultiTrack adds the context prefix to English and Chinese shot cues and structured Chinese dialogue ranges before conditioning, normally 22 frames (0.917 s at 24 fps). Keep dialogue associated with its shot. H3 interprets the cue through the prompt, so actual speech timing can still vary.
 
 > **Note:** These are conservative defaults based on how the pinned tail works and on third-party field reports, notably the chaining notes in [ComfyUI-H3-Motion-Context](https://github.com/NikoDemon80/ComfyUI-H3-Motion-Context) (the hold-then-change pattern). They have not been benchmarked in this project; adjust the `00:02.000` threshold and the wording against your own renders.
 
 #### Generation Ranges, Regeneration, and Version Retention
+
+When tuning Dual upscaling, requeue just the same clip with the same first-pass inputs and seed. A single temporary disk checkpoint holds the latest Dual first pass for reuse. ComfyUI can release the full sampling tensors after saving the clip.
 
 | Setting | Behavior |
 |---------|----------|
@@ -352,6 +376,15 @@ Segments display their Shot / Context mode to help review joins. Selecting an ol
 
 The `trim_frame_count` parameter defaults to `-1`, which keeps all frames of the merged video. When set to a value greater than `0`, the node calculates the duration based on the merged video's frame rate and uses FFmpeg to trim the final video.
 
+### 360° panorama frames
+
+Both nodes under `EasyUse/Video` output a chronological `IMAGE` batch. The default 300 frames at 1920×1080 (10 seconds at 30 fps) use about 6.95 GiB of RAM. Process the batch, then connect the images and fps to ComfyUI’s **Create Video** and connect its output to **Save Video**. Reconnect any previous VIDEO links. Street View frames omit the footer.
+
+- **Panorama to 360° Frames** takes one 2:1 image. Choose cylindrical (default) or equirectangular for spherical photos. Reduce pitch or field of view if the camera exceeds the cylinder's vertical coverage.
+- **Google Street View to 360° Frames** searches for a place or address when you press Enter above the map. Select a result to center the map, or enter `latitude,longitude` or a full Street View URL. Short links are unsupported. Drag the MapLibre map to pan. Zoom with the wheel or + / −. OpenFreeMap supplies OpenStreetMap vector tiles without an API key. Labels follow the ComfyUI language when available and fall back to local names. Photon search results may use a different language. Click to update the coordinates. Double-click to enter Street View at that point, or select **Street View** to preview the center. Choose **Back to map** to change the selection.
+  - Place searches use [Photon](https://github.com/komoot/photon) and [OpenStreetMap](https://www.openstreetmap.org/copyright) data. Coordinates are handled locally. Moving inside the preview does not change the saved location. The export uses the saved coordinates or URL and turns clockwise starting at the heading in the link, or north when omitted. Pitch is fixed at 0° and horizontal field of view at 90°. The default search radius is 50 m. Capture requires at least 640×360 and 12 frames in total.
+  - No API key is required. Run `python -m pip install playwright` and `python -m playwright install chromium` in the ComfyUI Python environment. On execution the server opens Street View in an isolated Chromium and captures a full turn frame by frame. Use a location with full coverage and authorization for video export. Page changes, slow loading and consent screens may interrupt capture.
+
 ## Development & Testing
 
 1. Create a `config.yaml` file in the ComfyUI-Easy-Media directory and add the following content to enable frontend development mode:
@@ -403,7 +436,7 @@ bun run build:release
     <tr>
       <td rowspan="7">🎬 MiniMax H3</td>
       <td>easy minimaxH3ToVideo</td>
-      <td>Build MiniMax H3 text-to-video, reference-to-video, or first/last-frame conditioning and latent inputs</td>
+      <td>Build MiniMax H3 text-to-video, reference-to-video, or first/last-frame conditioning and latent inputs<br>Shares <a href="#encoding-and-sampling">Ref2VA settings</a> with MultiTrack Project.</td>
     </tr>
     <tr>
       <td>easy MiniMaxH3ReferenceToVideoBridge</td>
@@ -501,7 +534,15 @@ bun run build:release
       <td>Split an image list or batch into multiple single-image outputs</td>
     </tr>
     <tr>
-      <td rowspan="5">🎬 Video Operations</td>
+      <td rowspan="7">🎬 Video Operations</td>
+      <td>easy panoramaToVideo</td>
+      <td>Pan around a 2:1 panorama</td>
+    </tr>
+    <tr>
+      <td>easy streetViewToVideo</td>
+      <td>Render frames from a selected Street View location</td>
+    </tr>
+    <tr>
       <td>easy saveVideo</td>
       <td>Save images and optional audio as video file</td>
     </tr>
@@ -559,6 +600,7 @@ bun run build:release
 - [Whisper](https://github.com/openai/whisper)
 - [VoxCPM2](https://github.com/OpenBMB/VoxCPM)
 - [Bernini S2V](https://huggingface.co/rzgar/Bernini-R-S2V)
+- [Kiteretsu77/CodecOPSD](https://github.com/Kiteretsu77/CodecOPSD) — [MiniMax H3 Ref2VA](https://github.com/Kiteretsu77/CodecOPSD/blob/main/comfyui/README_H3_Ref2VA.md) reference resizing and token pruning
 - [H3 Motion Context](https://github.com/NikoDemon80/ComfyUI-H3-Motion-Context)
 - [Drift Control for h3 motion context](https://github.com/ethanfel/ComfyUI-MiniMaxH3-Context-Loop)
 - [MiniMax H3 Latent Upscaler](https://github.com/LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler)

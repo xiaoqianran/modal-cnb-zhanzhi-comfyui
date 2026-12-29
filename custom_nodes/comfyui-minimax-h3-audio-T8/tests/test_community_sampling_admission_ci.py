@@ -54,13 +54,41 @@ class CommunityAdmission(unittest.TestCase):
     def set_review(self, row):
         (self.root / successor.RECORD).write_text(json.dumps(row), encoding="utf-8")
 
-    def test_live_exact_129_sites(self):
+    def test_live_exact_129_sites_plus_moback_input_posterior(self):
         report = gate.guard(ROOT, self.base)
         self.assertEqual(
             (report["status"], report["baseline_sites"], report["current_sites"],
              report["new_sites"], report["removed_sites"], report["reviewed_absent_root_alias_sites"]),
-            ("pass", 129, 129, 0, 0, 21),
+            ("pass", 130, 130, 0, 0, 21),
         )
+
+    def test_post_116_exact_predecessors_and_live_inputs_are_still_required(self):
+        for name, (before, current) in successor.POST_116_REVIEW.items():
+            with self.subTest(name=name):
+                self.assertEqual(successor.current_source(self.review, name, before), current)
+                with self.assertRaisesRegex(ValueError, "exact predecessor"):
+                    successor.current_source(self.review, name, "0" * 64)
+        for name in ("h3_t8/chunked_two_pass_upscale_advanced.py", "h3_t8/tela_client.py",
+                     "h3_t8/h3_world_advanced.py", "h3_t8/speech_verification.py"):
+            with self.subTest(name=name), self.mutate(name):
+                source = self.root / name
+                source.write_bytes(source.read_bytes() + b"\n# byte drift\n")
+                with self.assertRaises(ValueError):
+                    gate.guard(self.root, self.base)
+
+    def test_moback_posterior_and_turbo_schedule_are_bound(self):
+        for name, before, after in (
+            (successor.MOBACK_VAE, b"posterior.sample()", b"posterior.sample(None)"),
+            ("h3_t8/moback_vendor/runtime.py", b"LightX2VFourStep(device, shift=5)",
+             b"LightX2VFourStep(device, shift=6)"),
+        ):
+            with self.subTest(name=name), self.mutate(name):
+                target = self.root / name
+                data = target.read_bytes()
+                self.assertEqual(data.count(before), 1)
+                target.write_bytes(data.replace(before, after))
+                with self.assertRaisesRegex(ValueError, "MoBack reviewed source changed"):
+                    gate.guard(self.root, self.base)
 
     def test_current_tree_rejects_an_alternate_baseline(self):
         renamed = {**self.base, "scope": "not the reviewed historical baseline"}
@@ -90,6 +118,21 @@ class CommunityAdmission(unittest.TestCase):
             target.write_bytes(data)
             row = copy.deepcopy(self.review)
             row["additional_inputs"][name] = sha256(data).hexdigest()
+            self.set_review(row)
+            report = gate.guard(self.root, self.base)
+            self.assertEqual((report["status"], report["new_sites"], report["removed_sites"]), ("fail", 1, 1))
+
+    def test_d02_rehashed_builder_still_cannot_add_a_sampler_change(self):
+        name = "h3_t8/director_generation.py"
+        with self.mutate(name, successor.RECORD):
+            target = self.root / name
+            text = target.read_text(encoding="utf8")
+            old = '"steps": 4 if lora_names and legacy_turbo_route else 8'
+            self.assertEqual(text.count(old), 1)
+            data = text.replace(old, old.replace("else 8", "else 9")).encode("utf8")
+            target.write_bytes(data)
+            row = copy.deepcopy(self.review)
+            row["replacements"][name]["current"] = sha256(data).hexdigest()
             self.set_review(row)
             report = gate.guard(self.root, self.base)
             self.assertEqual((report["status"], report["new_sites"], report["removed_sites"]), ("fail", 1, 1))

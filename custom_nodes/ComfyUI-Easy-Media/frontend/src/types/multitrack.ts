@@ -58,10 +58,19 @@ export interface MultiTrackSegmentContent {
   system_prompt?: string
   task_mode?: MultiTrackTaskMode
   continuity_mode?: MultiTrackContinuityMode
+  context_overlap_frames?: number
+  joint_decode?: boolean
+  context_window_continuation?: number
+  /** Legacy Tela overlap, migrated on load. */
+  context_length?: number | string
+  context_window_overlap?: number
   ref_image_size?: MultiTrackRefImageSize
   images?: MultiTrackTaskImage[]
   mods?: MultiTrackTaskMod[]
   duration?: number
+  reference_fps?: number
+  reference_interval?: number
+  reference_source_range?: { start: number; end: number }
   volume_db?: number
   muted?: boolean
   speed?: number

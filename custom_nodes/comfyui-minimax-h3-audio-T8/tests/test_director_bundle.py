@@ -19,12 +19,13 @@ from h3_audio_t8_pkg.director_film import prepare_film
 from h3_audio_t8_pkg.director_routes import director_project_results
 
 
-def bundle_fixture(tmp_path, *, draft_flags=None):
+def bundle_fixture(tmp_path, *, draft_flags=None, scoped=False):
     store, output, project, records = setup(tmp_path)
     media = asset(store)
     project['assets'] = [media]
     project['doc']['sharedRefs'] = [media['id']]
     first = project['doc']['shots'][0]
+    first["castBindings"] = [dict(name="林",appearance="on_camera",face=media["id"],voice=None,prop=None,wardrobe=None)]
     first.update(mode='refs', refs=[media['id']], tray=[media['id']], selected=media['id'],
                  simplePrompt='@image1 微笑', seed=0, filmTrim={'in_frame': 2, 'out_frame': 10})
     first['events'] = [{'id': str(uuid.uuid4()), 'start': 0, 'end': 1, 'text': '保留未激活草稿 @image1'}]
@@ -38,6 +39,8 @@ def bundle_fixture(tmp_path, *, draft_flags=None):
             else:
                 shot.pop('simpleInitialized', None)
                 shot.pop('advancedInitialized', None)
+    if scoped:
+        project['doc']['referenceScope']=[{'asset_id':media['id'],'shot_ids':[first['id']]}]
     store.save(project, 0)
     plan = prepare_bundle(store, project, records, output)
     assert plan['ready'], plan
@@ -72,6 +75,7 @@ def test_bundle_migrates_real_media_into_fresh_store_without_overwriting_origina
     saved = target.load(new_id)
     assert saved['id'] != project['id']
     assert saved['assets'][0]['id'] != project['assets'][0]['id']
+    assert saved['doc']['shots'][0]['castBindings'][0]['face'] == saved['assets'][0]['id']
     first = saved['doc']['shots'][0]
     assert first['id'] != project['current'] and first['simplePrompt'] == '@image1 微笑' and first['seed'] == 0
     assert first['refs'] == saved['doc']['sharedRefs'] == [saved['assets'][0]['id']]
@@ -285,3 +289,173 @@ def test_bundle_registered_http_download_multipart_preview_apply_and_result_reco
             await client.close()
 
     asyncio.run(scenario())
+
+
+def test_bundle_scope_remaps_asset_and_shot_and_compiles_same_roles(tmp_path):
+    store, output, project, _, _, archive = bundle_fixture(tmp_path, scoped=True)
+    target=ProjectStore(tmp_path/'scope-user',tmp_path/'scope-input')
+    out=tmp_path/'scope-output'
+    out.mkdir()
+    bid=upload(target,archive)
+    inspect_bundle(target,bid)
+    pid=str(uuid.uuid4())
+    result=import_bundle(target,out,bid,pid)
+    loaded=target.load(result['id'])
+    scope=loaded['doc']['referenceScope'][0]
+    assert scope=={'asset_id':loaded['assets'][0]['id'],'shot_ids':[loaded['doc']['shots'][0]['id']]}
+    assert scope['asset_id']!=project['doc']['referenceScope'][0]['asset_id']
+    assert scope['shot_ids']!=project['doc']['referenceScope'][0]['shot_ids']
+    from h3_audio_t8_pkg.director_project import compile_project
+    before=compile_project(project,store)
+    after=compile_project(loaded,target)
+    assert [list((m['role'],m['native'],m['sha256']) for m in shot['media_map']) for shot in before['shots']]==[
+        list((m['role'],m['native'],m['sha256']) for m in shot['media_map']) for shot in after['shots']]
+    assert store.load(project['id'])['doc']['referenceScope']==project['doc']['referenceScope']
+
+
+def test_bundle_roundtrip_preserves_active_and_inactive_sampler_choices(tmp_path):
+    from h3_audio_t8_pkg.director_project import new_project
+    from h3_audio_t8_pkg.director_sampling_settings import effective_sampling
+
+    store = ProjectStore(tmp_path/'user', tmp_path/'input')
+    project = new_project()
+    doc = project['doc']
+    loras = [
+        {'id': 'artist', 'name': 'Unknown/A.safetensors', 'strength': -0.3, 'enabled': True,
+         'file_alpha_policy': 'metadata_alpha_per_rank', 'prefix_policy': 'unique_double_prefix',
+         'start_percent': 0.2, 'end_percent': 0.7},
+        {'id': 'style', 'name': 'B.safetensors', 'strength': 0.8, 'enabled': False},
+    ]
+    doc['generation'].update(unet='Custom/Base.safetensors', lora_mode='manual', loras=loras)
+    two = {'mode': 'two_pass', 'output_mp': 0.6, 'upscaler': 'artist2d.safetensors',
+           'upscaler_architecture': '2d', 'upscaler_sharpness': 5, 'reuse_mode': 'reuse_completed',
+           'low_loras': loras, 'high_loras': loras[::-1]}
+    hf = {'mode': 'hyperflow', 'variant': 'continuous4plus4separate',
+          'hyperflow_file': 'hyperflow/user.safetensors', 'high_loras': loras,
+          'stage_checkpoint': {'mode': 'resume_tail', 'artifact_path': 'head/one.pt', 'artifact_sha256': 'a'*64},
+          'stage_relay': {'head': {'mode': 'inherit'}, 'tail': {'mode': 'custom', 'global_prompt': '后半段',
+                          'local_prompts': '开门', 'timing_mode': 'frames', 'time_ranges': '0-3'}},
+          'stage_eav': {'head': {'mode': 'disabled'}, 'tail': {'mode': 'report_only', 'tau': 2.5,
+                        'start_video_progress': 0.3, 'end_video_progress': 0.8,
+                        'g_hard_limit': 1.6, 'max_workspace_mib': 64}}}
+    doc['sampling'] = {**two, 'hyperflow': hf, 'single': {'mode': 'single', 'loras': loras}}
+    local = new_project()['doc']['shots'][0]
+    local.update(samplingInherit=False, sampling=hf)
+    doc['shots'].append(local)
+    doc['creationLibrary'] = {'version': 1, 'items': [
+        {'id': str(uuid.uuid4()), 'name': '个人配方', 'kind': 'recipe', 'sampling': two,
+         'd3': {}, 'ratio': '16:9', 'duration': 4}]}
+    expected = deepcopy(doc)
+    hf['stage_relay']['tail']['extra'] = 'PRIVATE'
+    hf['stage_checkpoint']['token'] = 'PRIVATE'
+    loras[0]['metadata'] = 'PRIVATE'
+    plan = prepare_bundle(store, project, [], tmp_path/'output')
+    archive = build_bundle(store, project['id'], plan['id'])
+    with zipfile.ZipFile(archive) as z:
+        assert b'PRIVATE' not in z.read('manifest.json')
+    fresh = ProjectStore(tmp_path/'fresh', tmp_path/'fresh-input')
+    bid = upload(fresh, archive)
+    inspect_bundle(fresh, bid)
+    pid = str(uuid.uuid4())
+    import_bundle(fresh, tmp_path/'out', bid, pid)
+    recovered = fresh.load(pid)['doc']
+    assert recovered['generation'] == expected['generation']
+    assert recovered['sampling'] == expected['sampling']
+    assert recovered['creationLibrary']['items'][0]['sampling'] == expected['creationLibrary']['items'][0]['sampling']
+    for before, after in zip(doc['shots'], recovered['shots'], strict=True):
+        assert effective_sampling(recovered, after) == effective_sampling(doc, before)
+    hf['stage_checkpoint']['artifact_path'] = 'C:/private/head.pt'
+    with pytest.raises(ValueError, match='绝对路径'):
+        portable_project(project)
+
+
+@pytest.mark.parametrize('invalid', [None, 42, {'token': 'PRIVATE'}, [None, 42, 'PRIVATE']])
+def test_bundle_inactive_lora_placeholders_do_not_block_valid_sampler(tmp_path, invalid):
+    from h3_audio_t8_pkg.director_project import new_project
+
+    store = ProjectStore(tmp_path/'user', tmp_path/'input')
+    project = new_project()
+    row = {'name': 'Artist/Unknown.safetensors', 'strength': -0.5, 'enabled': True}
+    low = [row, *invalid, {**row, 'enabled': False, 'extra': 'PRIVATE'}] if isinstance(invalid, list) else invalid
+    inactive = {'mode': 'two_pass', 'low_loras': low, 'high_loras': [{**row, 'extra': 'PRIVATE'}]}
+    project['doc']['sampling'] = {'mode': 'single', 'loras': [row], 'two_pass': inactive}
+    original = deepcopy(project)
+    plan = prepare_bundle(store, project, [], tmp_path/'output')
+    archive = build_bundle(store, project['id'], plan['id'])
+    with zipfile.ZipFile(archive) as z:
+        assert b'PRIVATE' not in z.read('manifest.json')
+    target = ProjectStore(tmp_path/'new-user', tmp_path/'new-input')
+    upload_id, pid = upload(target, archive), str(uuid.uuid4())
+    assert inspect_bundle(target, upload_id)['ready']
+    import_bundle(target, tmp_path/'new-output', upload_id, pid)
+    restored = target.load(pid)['doc']['sampling']
+    expected = {'mode': 'two_pass', 'high_loras': [row]}
+    if isinstance(invalid, list):
+        expected['low_loras'] = [row, {**row, 'enabled': False}]
+    assert restored == {'mode': 'single', 'loras': [row], 'two_pass': expected}
+    assert project == original
+    # Identical malformed rows in an active stage are still input errors.
+    project['doc']['sampling'] = inactive
+    with pytest.raises(ValueError, match='LoRA'):
+        prepare_bundle(store, project, [], tmp_path/'output')
+
+
+def test_bundle_reconciles_old_draft_frame_source_against_registered_asset(tmp_path):
+    from h3_audio_t8_pkg.director_frame import extract_frame
+
+    store, output, project, records = setup(tmp_path)
+    film = prepare_film(store, project, records, output)
+    extracted = extract_frame(store, project['id'], film['id'], 0, 5)['asset']
+    project['assets'] = [deepcopy(extracted)]
+    source = project['assets'][0].pop('source_frame')
+    plan = prepare_bundle(store, project, records, output, False)
+    with zipfile.ZipFile(build_bundle(store, project['id'], plan['id'])) as z:
+        migrated = json.loads(z.read('manifest.json'))['project']['assets'][0]
+    assert migrated.get('source_frame') == source
+    assert 'source_frame' not in project['assets'][0]
+    project['assets'][0]['source_frame'] = {**source, 'frame': 6}
+    refused = prepare_bundle(store, project, records, output, False)
+    assert not refused['ready'] and '取帧来源' in refused['errors'][0]['message']
+    assert store.asset(extracted['id'], verify=True)['source_frame'] == source
+
+
+def test_bundle_seal_failure_keeps_build_retryable_on_same_plan(tmp_path, monkeypatch):
+    from h3_audio_t8_pkg import director_bundle
+
+    store, output, project, records = setup(tmp_path)
+    project['assets'] = [asset(store)]
+    plan = prepare_bundle(store, project, records, output, False)
+    target = store.root/'bundle_exports'/(plan['id']+'.zip')
+    with monkeypatch.context() as failure:
+        def no_space(*args):
+            raise OSError('disk full while sealing export')
+        failure.setattr(director_bundle, 'atomic_json', no_space)
+        with pytest.raises(OSError, match='disk full'):
+            build_bundle(store, project['id'], plan['id'])
+    assert not target.exists() and not list(target.parent.glob('*.tmp'))
+    assert build_bundle(store, project['id'], plan['id']) == target
+    assert inspect_bundle(store, upload(store, target))['ready']
+    target.write_bytes(b'changed')
+    with pytest.raises(ValueError, match='拒绝覆盖'):
+        build_bundle(store, project['id'], plan['id'])
+
+
+def test_bundle_recovers_missing_staged_media_only_from_original_upload(tmp_path):
+    _store, _output, _project, _records, _plan, archive = bundle_fixture(tmp_path)
+    store = ProjectStore(tmp_path/'new-user', tmp_path/'new-input')
+    out = tmp_path/'new-output'
+    bid, pid = upload(store, archive), str(uuid.uuid4())
+    preview = inspect_bundle(store, bid)
+    staged = store.root/'bundle_staging'/bid
+    (staged/preview['files'][0]['path']).unlink()
+    (staged/preview['files'][-1]['path']).unlink()
+    original = store.root/'bundle_imports'/(bid+'.zip')
+    original.write_bytes(b'changed')
+    with pytest.raises(ValueError, match='重新上传'):
+        import_bundle(store, out, bid, pid)
+    assert not store.list() and not (store.root/'assets').exists()
+    shutil.copyfile(archive, original)
+    assert not import_bundle(store, out, bid, pid)['already_created']
+    assert import_bundle(store, out, bid, pid)['already_created']
+    assert len(store.list()) == 1 and len(imported_results(store, pid, out)) == 2
+    assert [file_sha(staged/row['path']) for row in preview['files']] == [row['sha256'] for row in preview['files']]

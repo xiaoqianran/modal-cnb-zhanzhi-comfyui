@@ -1,16 +1,22 @@
 # Changelog
 
-## Main branch — 2026-11-24
-- Add `H3LatentGridSnap` under `selflift-Avatar/latent`. It aligns only the video spatial axes of an H3 AV latent to the nearest 4-latent-pixel grid; audio and temporal axes are unchanged.
-- Wire `H3LatentGridSnap` after the H3 reference/latent source in both 1124 example workflows, before Motion Context, Add Guide, and the initial loop-state latent. This prevents `1376x768` versus `1408x768` loop failures without resampling the previous generated latent.
-- Add CPU tests for spatial-only resizing, video-mask resizing, audio preservation, aligned no-op behavior, and node registration. 98 CPU tests pass.
-- Set `ref_image_size=match` in both 1124 examples to avoid the LynnReal `max` reference path, which upsizes 2736x1536 images to 3648x2048 and budgets roughly 7.4-7.7 GiB per request.
+## Main branch — Causal detail controls
 
-- Merge `H3LatentTailPin`, `H3SeamColorAlign`, and `H3SeamFrameCover` into `selflift-Avatar` with unchanged node type IDs.
-- Register the bundled nodes under `selflift-Avatar/latent` and `selflift-Avatar/image`.
-- Add CPU regression coverage for AV latent-tail pinning, seam color alignment, and first-frame covering. 96 CPU tests pass.
-- Add the 1124 Ref2VA long-video multi-prompt workflow and the 1124 digital-human long-video loop workflow to `example_workflows`.
-- Document the bundled long-video node APIs and example-workflow requirements.
+- Add `causal_strength` (1.0) and `causal_high_freq_suppression` (0.0) to both H3 video samplers. Defaults preserve the original Causal lift. Standard LBH models and `none` ignore both settings.
+- Keep existing widget positions and restore defaults for blank status entries in older workflows. The loader identifies the actual model by its weights.
+- Document the experimental controls, texture trade-offs and limits in [English](docs/H3_CAUSAL_UPSAMPLER.md#causal-detail) and [中文](docs/H3_CAUSAL_UPSAMPLER_CN.md#causal-detail).
+
+## Main branch — 2026-12-28
+
+- Add built-in **H3-Causal-Upsampler** support to the existing `SelfLiftAvatarH3Sampler` and `SelfLiftAvatarH3SpatialAnchoredSampler` nodes. Select `H3-Causal-Upsampler/model.safetensors` in `upscaler_model`; no duplicate node or node-ID change is required.
+- Detect Causal by its weight keys and route it to a dedicated streaming lifter inside SelfLift's low-resolution → high-resolution transition. Existing LBH 3D/FP16 loading and default selection remain unchanged when an LBH checkpoint is installed.
+- Preserve each family's input contract: LBH keeps its mean/std normalization; Causal receives SelfLift's `z0_low` directly as ComfyUI's normalized H3 sampler latent, exactly like the official Causal node. A regression test pins the raw-normalized reference forward.
+- Support `causal_chunk_size=5` (default, throughput) and `1` (lower peak activation memory), fresh per-clip streaming state, exact-2× validation, BF16 autocast where ComfyUI enables it, and chunk-aware ComfyUI model-management estimates.
+- Put Causal weights in the standard `ComfyUI/models/latent_upscale_models/H3-Causal-Upsampler/` folder; weights are not bundled. Add bilingual setup/architecture/limits guides at [`docs/H3_CAUSAL_UPSAMPLER_CN.md`](docs/H3_CAUSAL_UPSAMPLER_CN.md) and [`docs/H3_CAUSAL_UPSAMPLER.md`](docs/H3_CAUSAL_UPSAMPLER.md).
+- Vendor the inference architecture from WillWu111/H3-Causal-Upsampler (MIT) with its license and the weight license notice.
+- Credit and thank **WillWu111 (Yunfeng Wu)** for creating and open-sourcing H3-Causal-Upsampler, and **LBH-123-AI** for the original MiniMax H3 Latent Upscaler architecture and weights that both this project and the Causal model build on. Model links are listed prominently in both READMEs, both Causal guides and `NOTICE.md`.
+- Add the new updated demo video (`docs/assets/demo-causal-upsampler.mp4`, 44.9 s, 1920×982, H.264/AAC) with a poster and inline links in both READMEs and both Causal guides.
+- Add 7 Causal tests. The existing 94 CPU regressions and both frontend suites still pass (101 CPU tests total when the optional real-weight fixture is present). Full real-H3 visual A/B remains outside the automated suite.
 
 ## Main branch — 2026-11-02
 

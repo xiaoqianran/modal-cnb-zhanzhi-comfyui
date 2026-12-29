@@ -232,5 +232,8 @@
     "zml.floatingBall.show": false,
     "Comfy.WorkflowActions.SeenItems": [
         "deploy-as-api"
-    ]
+    ],
+    "Comfy.Release.Version": "0.50.0",
+    "Comfy.Release.Status": "what's new seen",
+    "Comfy.Release.Timestamp": 1798524265242
 }

@@ -7,8 +7,8 @@ import re
 
 import torch
 
-from .core import validate_audio
-from .speech import audio_quality_facts, validate_speech_plan, validate_voice_profile
+from .audio_ops import validated_pcm
+from .speech import _audio_fingerprint, audio_quality_facts, validate_speech_plan, validate_voice_profile
 
 
 AUDIO_INTEGRITY_SCHEMA = "minimax_h3_t8_audio_integrity_audit_v1"
@@ -44,9 +44,16 @@ def analyze_audio_integrity(
 ) -> tuple[Mapping, bool, str, int, float, float, str]:
     """Report conservative boundary anomalies without changing the input audio."""
 
-    waveform, sample_rate = validate_audio(audio, "audio")
+    waveform, sample_rate = validated_pcm(audio, "audio")
     raw = waveform.detach().to(device="cpu", dtype=torch.float32)
-    canonical = torch.nan_to_num(raw)
+    if not all(math.isfinite(x) for x in (
+        video_frame_count, fps, opening_window_ms, comparison_window_ms, pop_jump_threshold,
+        dc_jump_threshold, wrap_correlation_threshold, clipping_ratio_threshold, max_av_delta_ms,
+    )):
+        raise ValueError("Audio integrity clock and thresholds must be finite")
+    # Inf otherwise becomes the largest float and overflows RMS / DC checks.
+    # This substitution is for diagnostics only; never change the output PCM.
+    canonical = torch.nan_to_num(raw, posinf=0.0, neginf=0.0)
     sample_count = int(canonical.shape[-1])
     duration_seconds = sample_count / int(sample_rate)
     if fps <= 0.0:
@@ -80,14 +87,16 @@ def analyze_audio_integrity(
         if baseline_derivative.numel()
         else 0.0
     )
-    opening_jump_ratio = opening_max_jump / max(baseline_p995, 1e-8)
+    # An absent comparison window is not a measured silent baseline.
+    has_baseline = bool(baseline_derivative.numel())
+    opening_jump_ratio = opening_max_jump / max(baseline_p995, 1e-8) if has_baseline else 0.0
     first_sample_abs = float(canonical[..., 0].abs().amax()) if sample_count else 0.0
     opening_flag = bool(
         (opening_max_jump >= pop_jump_threshold and opening_jump_ratio >= 4.0)
         or first_sample_abs >= max(0.25, pop_jump_threshold * 2.0)
     )
     checks["opening_transient"] = {
-        "evaluated": bool(opening_derivative.numel() and baseline_derivative.numel()),
+        "evaluated": has_baseline,
         "window_ms": float(opening_window_ms),
         "maximum_adjacent_sample_jump": opening_max_jump,
         "later_p995_adjacent_sample_jump": baseline_p995,
@@ -158,23 +167,29 @@ def analyze_audio_integrity(
     compare_count = min(comparison_samples, sample_count // 2)
     wrap_evaluated = compare_count >= max(32, round(sample_rate * 0.025))
     correlation = 0.0
+    has_variation = False
     relative_rmse = float("inf")
     head_rms_dbfs = -240.0
     tail_rms_dbfs = -240.0
     if wrap_evaluated:
-        head = canonical[..., :compare_count].flatten().float()
-        tail = canonical[..., -compare_count:].flatten().float()
+        head = canonical[..., :compare_count].double()
+        tail = canonical[..., -compare_count:].double()
         head_rms_dbfs = _window_rms_dbfs(head)
         tail_rms_dbfs = _window_rms_dbfs(tail)
-        head_centered = head - head.mean()
-        tail_centered = tail - tail.mean()
+        # Remove DC in each channel before pooling. A constant L/R offset is
+        # not a shared waveform, even when the correlation threshold is zero.
+        head_centered = (head - head.mean(dim=-1, keepdim=True)).flatten()
+        tail_centered = (tail - tail.mean(dim=-1, keepdim=True)).flatten()
         denominator = float(head_centered.norm() * tail_centered.norm())
-        if denominator > 1e-10:
+        has_variation = denominator > 1e-10
+        if has_variation:
             correlation = float(torch.dot(head_centered, tail_centered) / denominator)
+            correlation = 1.0 if torch.equal(head, tail) else max(-1.0, min(1.0, correlation))
         reference_rms = max(float(head.square().mean().sqrt()), 1e-8)
         relative_rmse = float((head - tail).square().mean().sqrt()) / reference_rms
     wrap_flag = bool(
         wrap_evaluated
+        and has_variation
         and min(head_rms_dbfs, tail_rms_dbfs) > -50.0
         and correlation >= wrap_correlation_threshold
         and relative_rmse <= 0.25
@@ -201,7 +216,11 @@ def analyze_audio_integrity(
             }
         )
 
-    quality = audio_quality_facts(audio)
+    quality = audio_quality_facts({**audio, "waveform": canonical})
+    # FP32 mean can turn an exact 2/2000 into a value above the 0.001 limit.
+    quality["clipping_sample_ratio"] = int(torch.count_nonzero(canonical.abs() >= 0.999)) / canonical.numel()
+    if nonfinite:
+        quality.update(contains_nonfinite=True, diagnostic_nonfinite_policy="zero_for_metrics_only")
     clipping_flag = quality["clipping_sample_ratio"] > clipping_ratio_threshold
     checks["clipping"] = {
         "sample_ratio": quality["clipping_sample_ratio"],
@@ -363,8 +382,13 @@ def analyze_audio_perceptual_drift(
 ) -> tuple[Mapping, bool, str, float, float, float, float, str]:
     """Compare aligned audio to a reference without claiming perceptual diagnosis."""
 
-    reference_waveform, reference_rate = validate_audio(reference_audio, "reference_audio")
-    candidate_waveform, candidate_rate = validate_audio(candidate_audio, "candidate_audio")
+    reference_waveform, reference_rate = validated_pcm(reference_audio, "reference_audio")
+    candidate_waveform, candidate_rate = validated_pcm(candidate_audio, "candidate_audio")
+    if not all(math.isfinite(x) for x in (
+        analysis_window_ms, hop_ms, active_rms_floor_dbfs, spectral_drift_threshold,
+        level_delta_threshold_db, persistent_window_count, max_duration_delta_ms,
+    )):
+        raise ValueError("Audio drift windows and thresholds must be finite")
     if analysis_window_ms <= 0.0 or hop_ms <= 0.0:
         raise ValueError("analysis_window_ms and hop_ms must be positive")
     if spectral_drift_threshold <= 0.0 or level_delta_threshold_db <= 0.0:
@@ -378,9 +402,10 @@ def analyze_audio_perceptual_drift(
     warnings: list[dict] = []
     reference_samples = int(reference_waveform.shape[-1])
     candidate_samples = int(candidate_waveform.shape[-1])
-    duration_delta_ms = (
-        candidate_samples * 1000.0 / candidate_rate
-        - reference_samples * 1000.0 / reference_rate
+    # Subtract in integer sample ticks before conversion: an exact tolerance
+    # boundary must not move by roundoff from two independently rounded times.
+    duration_delta_ms = (candidate_samples * reference_rate - reference_samples * candidate_rate) * 1000 / (
+        candidate_rate * reference_rate
     )
     if reference_rate != candidate_rate:
         findings.append(
@@ -408,7 +433,8 @@ def analyze_audio_perceptual_drift(
                 "message": "Both inputs are folded to mono for analysis; the candidate output is unchanged.",
             }
         )
-    if not torch.isfinite(reference_waveform).all() or not torch.isfinite(candidate_waveform).all():
+    nonfinite = not torch.isfinite(reference_waveform).all() or not torch.isfinite(candidate_waveform).all()
+    if nonfinite:
         findings.append(
             {
                 "code": "nonfinite_samples",
@@ -423,7 +449,7 @@ def analyze_audio_perceptual_drift(
     last_suspected_end = -1.0
     correlation = None
     sections: list[dict] = []
-    if reference_rate == candidate_rate:
+    if reference_rate == candidate_rate and not nonfinite:
         sample_rate = int(reference_rate)
         common_samples = min(reference_samples, candidate_samples)
         window_samples = max(32, round(analysis_window_ms * sample_rate / 1000.0))
@@ -539,7 +565,7 @@ def analyze_audio_perceptual_drift(
     if "reference_relative_acoustic_drift" not in checks:
         checks["reference_relative_acoustic_drift"] = {
             "evaluated": False,
-            "reason": "incompatible_or_insufficient_inputs",
+            "reason": "nonfinite_samples" if nonfinite else "incompatible_or_insufficient_inputs",
         }
 
     decision = "ABSTAIN" if findings else "PASS"
@@ -587,14 +613,14 @@ _VOCALIZATION_RE = re.compile(
     r"(?:哈哈哈+|呵呵呵+|嘿嘿嘿+)",
     flags=re.IGNORECASE,
 )
-_FEMALE_MARKERS = ("female", "woman", "girl", "女声", "女性", "女人", "女孩", "少女")
-_MALE_MARKERS = ("male", "man", "boy", "男声", "男性", "男人", "男孩", "少年")
+_FEMALE_MARKERS = re.compile(r"(?<![a-z])(?:female|woman|girl)(?![a-z])|女声|女性|女人|女孩|少女")
+_MALE_MARKERS = re.compile(r"(?<![a-z])(?:male|man|boy)(?![a-z])|男声|男性|男人|男孩|少年")
 
 
 def _descriptor_gender_marker(value: str) -> str | None:
     lowered = str(value or "").casefold()
-    female = any(marker in lowered for marker in _FEMALE_MARKERS)
-    male = any(marker in lowered for marker in _MALE_MARKERS)
+    female = bool(_FEMALE_MARKERS.search(lowered))
+    male = bool(_MALE_MARKERS.search(lowered))
     if female == male:
         return None
     return "female_descriptor" if female else "male_descriptor"
@@ -671,12 +697,22 @@ def audit_speaker_routing(
 
     bindings = []
     fingerprint_owners: dict[str, list[str]] = {}
+    fingerprints: dict[str, str] = {}
     for ordinal, speaker_id in enumerate(seen_order, 1):
         profile = profiles[speaker_id]
         mode = str(profile.get("mode") or "")
-        fingerprint = str(profile.get("reference_sha256") or "")
-        if fingerprint:
+        fingerprint = None
+        if mode == "reference_voice":
+            waveform, rate = validated_pcm(profile["reference_audio"], "profile reference_audio")
+            fingerprint = _audio_fingerprint(waveform, rate)
+            if profile.get("reference_sha256") != fingerprint:
+                findings.append({
+                    "code": "reference_audio_fingerprint_mismatch",
+                    "speaker_id": speaker_id,
+                    "message": "The stored reference fingerprint is missing or differs from the bound PCM.",
+                })
             fingerprint_owners.setdefault(fingerprint, []).append(speaker_id)
+            fingerprints[speaker_id] = fingerprint
         if require_reference_voice and mode != "reference_voice":
             findings.append(
                 {
@@ -720,9 +756,9 @@ def audit_speaker_routing(
                 _descriptor_tokens(right.get("voice_description", "")),
             )
             unique_references = bool(
-                left.get("reference_sha256")
-                and right.get("reference_sha256")
-                and left.get("reference_sha256") != right.get("reference_sha256")
+                left_id in fingerprints
+                and right_id in fingerprints
+                and fingerprints[left_id] != fingerprints[right_id]
             )
             if similarity >= descriptor_similarity_threshold and not unique_references:
                 findings.append(

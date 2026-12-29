@@ -50,6 +50,7 @@ import random
 import folder_paths
 import numpy as np
 import hashlib
+import traceback
 import torch
 import re
 import math
@@ -486,6 +487,8 @@ class AILab_MaskCombiner:
                     result = torch.maximum(result, mask)
             elif mode == "intersection":
                 result = torch.minimum(masks[0], masks[1])
+                for mask in masks[2:]:
+                    result = torch.minimum(result, mask)
             else:
                 result = torch.abs(masks[0] - masks[1])
                 
@@ -562,6 +565,14 @@ class AILab_BaseImageLoader:
             raise
 
     def get_image(self, image_path_or_URL="", image=""):
+        img = self._open_image(image_path_or_URL, image)
+        # Cameras store the rotation in EXIF. Apply it here so that the image,
+        # the mask and the reported size agree.
+        if img is not None and img.getexif().get(0x0112, 1) != 1:
+            img = ImageOps.exif_transpose(img)
+        return img
+
+    def _open_image(self, image_path_or_URL="", image=""):
         if not image_path_or_URL and (not image or image == ""):
             return None
 
@@ -1143,12 +1154,16 @@ class AILab_ImageCombiner:
         if len(background.shape) == 3:
             background = background.unsqueeze(0)
         
-        batch_size = foreground.shape[0]
+        if foreground_mask is not None and len(foreground_mask.shape) == 2:
+            foreground_mask = foreground_mask.unsqueeze(0)
+        
+        # A shorter batch is repeated, so one background works for many foregrounds
+        batch_size = max(foreground.shape[0], background.shape[0])
         output_images = []
         
         for b in range(batch_size):
-            fg_pil = tensor2pil(foreground[b])
-            bg_pil = tensor2pil(background[b])
+            fg_pil = tensor2pil(foreground[b % foreground.shape[0]])
+            bg_pil = tensor2pil(background[b % background.shape[0]])
             
             if fg_pil.mode != 'RGBA':
                 fg_pil = fg_pil.convert('RGBA')
@@ -1159,7 +1174,7 @@ class AILab_ImageCombiner:
                 fg_pil = fg_pil.resize((new_width, new_height), Image.LANCZOS)
             
             if foreground_mask is not None:
-                mask_tensor = foreground_mask[b] if len(foreground_mask.shape) > 2 else foreground_mask
+                mask_tensor = foreground_mask[b % foreground_mask.shape[0]]
                 mask_pil = Image.fromarray(np.uint8(mask_tensor.cpu().numpy() * 255))
                 if mask_pil.size != fg_pil.size:
                     mask_pil = mask_pil.resize(fg_pil.size, Image.LANCZOS)
@@ -1174,7 +1189,7 @@ class AILab_ImageCombiner:
             y = int(bg_h * position_y / 100 - fg_h / 2)
             
             new_fg = Image.new('RGBA', (bg_w, bg_h), (0, 0, 0, 0))
-            new_fg.paste(fg_pil, (x, y), fg_pil)
+            new_fg.paste(fg_pil, (x, y))
             fg_pil = new_fg
             
             if bg_pil.mode != 'RGBA':
@@ -1334,7 +1349,7 @@ class AILab_MaskExtractor:
                     result_np = image_np * (1 - mask_np) + image_np * mask_np
                 elif background == "Color":
                     r, g, b = self.hex_to_rgb(background_color)
-                    result_np = result_np + (1 - mask_np) * np.array([r, g, b])
+                    result_np = result_np + mask_np * np.array([r, g, b])
             
             result_pil = Image.fromarray(np.clip(result_np * 255, 0, 255).astype(np.uint8))
             return (pil2tensor(result_pil),)
@@ -2086,7 +2101,10 @@ class AILab_ImageCompare:
 
             x = self.padding
             for img, panel in zip(resized_pils, panels):
-                result_pil.paste(img, (x, y_img))
+                if img.mode == "RGBA":
+                    result_pil.paste(img, (x, y_img), img.split()[3])
+                else:
+                    result_pil.paste(img, (x, y_img))
                 if panel is not None and panel_height > 0:
                     y_offset = (
                         y_panel + (panel_height - panel.height)
@@ -2178,7 +2196,7 @@ class AILab_ImageResize:
 
                 sigma = max(1.0, 0.006 * float(min(padded_height, padded_width)))
                 kernel_size = int(round(sigma * 2)) * 2 + 1
-                bg = gaussian_blur(bg, kernel_size=[kernel_size, kernel_size], sigma=sigma)
+                bg = T.gaussian_blur(bg, kernel_size=[kernel_size, kernel_size], sigma=sigma)
                 
                 dim = 0.35
                 bg = torch.clamp(bg * dim, 0.0, 1.0)
@@ -2257,7 +2275,7 @@ class AILab_ImageResize:
         if device == "gpu":
             if upscale_method == "lanczos":
                 raise Exception("Lanczos is not supported on the GPU")
-            target_device = model_management.get_torch_device()
+            target_device = comfy.model_management.get_torch_device()
         
         out_image = image.clone().to(target_device)
         out_mask = mask.clone().to(target_device) if mask is not None else None

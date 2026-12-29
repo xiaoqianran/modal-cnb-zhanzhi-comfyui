@@ -7,6 +7,27 @@ Repository: [AIMixer/ComfyUI_MiniMaxH3_Director](https://github.com/AIMixer/Comf
 
 ![MiniMaxH3Director workflow screenshot](docs/screenshot.png)
 
+## 💎 Sponsors
+
+*Thanks to the following sponsors for supporting this project:*
+
+<table>
+  <tr>
+    <td width="25%" align="center" bgcolor="#f6f8fa">
+      <a href="https://metaso.cn/minimax-h3/?s=AIMixer"><img src="docs/sponsor_metaso.png" width="180" alt="Meta Sota"></a>
+    </td>
+    <td align="left">
+      <strong><a href="https://metaso.cn/minimax-h3/?s=AIMixer">视频生成 API｜秘塔科技</a></strong><br>
+      【MiniMax H3】视频生成1分钱一秒，我们准备了8000张GPU支撑服务：<br>
+      768P 低至0.01元/秒，1080P 低至0.016元/秒。<br>
+      支持直出30秒视频、API 兼容 OpenAI 协议、ComfyUI，比本地部署还便宜。<br>
+      【HappyWan】限时折扣：5.8折！<br>
+      <br>
+      🎁 通过 <a href="https://metaso.cn/minimax-h3/?s=AIMixer">ComfyUI MiniMax H3 Director专属链接注册</a>，即可领取赠送额度及专属优惠。
+    </td>
+  </tr>
+</table>
+
 ## Features
 
 **MiniMaxH3Director** is a single-node director for long-form, multi-segment MiniMax H3 audio–video generation — timeline planning, conditioning, sampling, AV decode, and export in one place. It wraps the official `MiniMaxH3ImageToVideo` / `MiniMaxH3ReferenceToVideo` + `MiniMaxH3SigmaShift` + `KSampler` pipeline with native stereo audio.

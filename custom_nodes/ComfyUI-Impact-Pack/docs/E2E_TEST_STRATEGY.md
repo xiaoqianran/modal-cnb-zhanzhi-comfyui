@@ -62,6 +62,7 @@ report as many cases as the single command above, with none skipped.
 | --- | --- | --- |
 | `tests/e2e_wildcards.py` | Create a blank workflow, search for and place ImpactWildcardProcessor and Preview as Text, drag a connection, enter text, select modes, click Run | UTF-8 file expansion, populate/fixed/reproduce behavior, editable/disabled text fields, websocket feedback, preview text |
 | `tests/test_e2e_wildcard_cache.py` | Create/link nodes, edit source and seeds, queue, native Export/reload | Seeded selection, static/equal-result cache reuse, changed-result invalidation, linked inputs/subgraphs and saved widget compatibility |
+| `tests/test_e2e_wildcard_folder_list.py` | Place ImpactWildcardEncode and ToDetailerPipe, open `Select to add Wildcard` with Nodes 2.0 and on the canvas, enter a folder, go back, pick; click Run with a wildcard that on-demand mode has not loaded; add a node before the server has answered with its list | Folders and entries match the server's wildcard list, `__name__` lands in the text, the hint returns after a pick, the canvas list keeps its names and order, and a node on the screen gets the new number and list after the run and the list after the late answer |
 | `tests/test_e2e_wildcard_tutorials.py` | Load hash-pinned tutorial PNGs, Export/reload; run the original LBW graph | Original wildcard widget names/order/values and links in both restoration modes; LBW output pixels match trusted Main |
 | `tests/e2e_dd_compat.py` | Load the prepared Detailer graph through the frontend file input, click Run | Successful SEGSDetailer inference with DifferentialDiffusion, output image loaded in the UI, non-degenerate image, changed pixels by mean/std comparison |
 | `tests/test_e2e_switches.py` | Create and wire nodes; import prepared graphs and UI-created JSON, reload Chrome, delete connected nodes, reconnect and click Run | Slot identities and typed links, list order, non-default selection and routing, fresh output after reconnecting, output preservation when a Reroute disconnects during loading, the mark on the input a Switch takes and on the output an Inversed Switch sends to, the button in the selection toolbox that selects a node in the switches it is linked to, the range an ImpactInt takes from the switches whose select it is linked to |
@@ -78,6 +79,7 @@ report as many cases as the single command above, with none skipped.
 | `tests/test_e2e_sam_masks.py` | Upload a subject image, import the prepared SAM graph, Run, native Export/import and Run again | Real ViT-B batch count/order/pixels, combined masks and downstream per-SEGS masks match raw SAM predictions for three score regimes; fresh files, browser previews and saved widget mappings survive both restoration modes |
 | `tests/test_e2e_sam_tutorials.py` | Load original detector PNG and Mask Pointer JSON; native Export/import in both restoration modes; Run the detector PNG | Original SAM/mask widget names, order and values survive; real BBOX/SAM previews stay identical after reload. Mask Pointer checks loading only, without diffusion execution |
 | `tests/test_e2e_lora_wildcard_source.py` | Search for the node, select non-default values, native Export and file import | Delayed creation responses cannot overwrite saved widget names/order/values or category options in either restoration mode |
+| `tests/test_e2e_lora_wildcard_selector.py` | Place the node, choose a category and each control of the dropdown, click Run; native Export/reload; refresh the node definitions | The entry on screen is the one submitted and the control moves to the expected entry of the category, also after a refresh; widget names, order and values survive both restoration modes |
 | `tests/e2e_lora_wildcard_inference.py` | Import a prepared graph, choose modes, Run, native Export and reload | Real SD1.5 LoRA loading and BREAK conditioning match core-node reference images pixel-for-pixel; four modes preserve output count/order/text and native saved widgets |
 | `tests/test_e2e_legacy_sam.py` | Open the legacy SAM dialog from a node and Clipspace, detect twice, save/paste, export and reload | No removed imports, one Clipspace button after reopening/refresh, real detector pixels in saved masks, unchanged RGB, widget names/order/values in both restoration modes |
 | `tests/test_sam_api.py` | Upload an image and send preparation requests over HTTP, without launching Chrome | Valid requests succeed before/after repeated invalid type/path rejection; rejected requests are not cached as successful |
@@ -300,7 +302,7 @@ This checks browser/server RGB pixels, exact Main parity and the saved seed.
 To repeat the wildcard UI test in on-demand mode, set the limit to `0.0001`
 and restart the test server. Both modes use the same UI assertions.
 
-For `tests/test_e2e_lora_wildcard_source.py`, instead set `custom_wildcards` to
+For `tests/test_e2e_lora_wildcard_source.py` and `tests/test_e2e_lora_wildcard_selector.py`, instead set `custom_wildcards` to
 the test copy's `tests/wildcards/lora_samples` directory and restart. The two
 categories have no model dependencies: this suite checks native workflow
 restoration without inference. It delays real `/impact/get_items` responses so
@@ -314,7 +316,7 @@ an older response for that same category must preserve all saved widget values.
 ```bash
 IMPACT_E2E_BASE_URL=http://127.0.0.1:18188 \
 IMPACT_E2E_ARTIFACTS=/tmp/impact-lora-source-e2e \
-python -m pytest tests/test_e2e_lora_wildcard_source.py -v
+python -m pytest tests/test_e2e_lora_wildcard_source.py tests/test_e2e_lora_wildcard_selector.py -v
 node --test tests/lora_wildcard_source.test.mjs
 ```
 
@@ -362,7 +364,8 @@ tests separately cover path separators, reserved filename characters and the
 empty-name fallback.
 
 The input-validation integration check runs on CPU and needs ComfyUI but no
-model files or running server. It calls the real core validator with a
+model files or running server. It covers Lora Wildcard Source / Modes and Lora
+Wildcard Selector. It calls the real core validator with a
 substituted MODEL/CLIP input provider and unused route registration. Valid modes,
 numeric boundaries, category aliases and saved choices pass; invalid literal
 modes, numeric ranges/types and incompatible links fail with the corresponding
@@ -528,6 +531,7 @@ the repository's workflow compatibility rule in `AGENTS.md`.
 Switch loading regressions have a focused suite:
 
 ```bash
+node --experimental-vm-modules --test tests/switch_load_shape.test.mjs
 IMPACT_E2E_BASE_URL=http://127.0.0.1:18188 \
 IMPACT_E2E_ARTIFACTS=/tmp/impact-switch-loading-e2e \
 python -m pytest tests/test_e2e_switch_loading.py -v
@@ -535,16 +539,22 @@ python -m pytest tests/test_e2e_switch_loading.py -v
 
 It checks the three unconnected Switch aliases against the unchanged catalog
 snapshot before and after native Export/reload. Separate legacy-workflow fixtures
-contain 16 dynamic inputs and cover a connected selection, a selected empty input
-after the last connection, and a selected empty input between connections. The
-fixtures were prepared from `switch-inputs.json` to simulate saved unused slots,
-then loaded, executed, and exported through Chrome on the trusted Main revision
-`f5d6d43`. Assertions use fixed expected selections and outputs, not values learned
-from the runtime under test. Both positional and named restoration must preserve
-widget names/order, serialized values, connected slot identities, and outputs.
-The checks allow harmless removal of unused sockets while rejecting changed
-selection or activation of a previously empty branch. They pass with PR #1252's
-revised implementation and fail with the original `45afb30` selection clamping.
+contain 16 dynamic inputs. They were prepared from `switch-inputs.json` to simulate
+saved unused slots, then loaded, executed, and exported through Chrome on the
+trusted Main revision `f5d6d43`. The cases derive from them switches saved with
+4 inputs, an empty input before a linked one, a select past the links (4, 5 and 99),
+the `LatentSwitch` and `SEGSSwitch` aliases, and no link at all. A loaded switch
+has the shape the editor keeps: its linked inputs in their saved order, numbered
+without gaps, then one empty input, and a select limit equal to the number of
+linked inputs. A select that named a linked input names it under its new number;
+one that named an empty input or none takes the last linked input before it, or
+`input1`. A switch without links keeps its select. Each case checks select, its
+limit, the inputs with their links and the text of the Run, in both restoration
+modes and again after native Export/reload. The same rule holds for the outputs
+of `ImpactInversedSwitch`: cases derived from `inversed-switch-outputs.json` save
+up to 16 outputs, each linked one to its own Preview as Text, and check select,
+its limit, the outputs with the nodes linked to them and which Preview the Run
+sends the input to.
 
 Connection-type restoration and execution checks need no models. Start the
 isolated server with `--cache-none` so the execution cases cannot reuse results:

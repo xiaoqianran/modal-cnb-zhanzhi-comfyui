@@ -1,13 +1,14 @@
 """Real Chromium + CPU encoded media, actual snapshot and film functions, no Core/GPU."""
 from copy import deepcopy
 from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
 from threading import Thread
 import uuid
 
 from playwright.sync_api import sync_playwright, expect
 
+from director_static_server import DirectorStaticServer
 from test_director_film import setup, video
 from h3_audio_t8_pkg.director_film import prepare_film, film_media
 from h3_audio_t8_pkg.director_routes import director_result_snapshot, copy_version_project
@@ -36,7 +37,7 @@ def test_actual_compare_play_seek_audio_and_copy_version_does_not_replace_draft(
         def guess_type(self, path):
             return 'text/javascript' if path.endswith('.mjs') else super().guess_type(path)
 
-    server = ThreadingHTTPServer(('127.0.0.1', 0), partial(Quiet, directory=str(ROOT/'web/director')))
+    server = DirectorStaticServer(('127.0.0.1', 0), partial(Quiet, directory=str(ROOT/'web/director')))
     Thread(target=server.serve_forever, daemon=True).start()
     try:
         with sync_playwright() as playwright:
@@ -114,6 +115,19 @@ def test_actual_compare_play_seek_audio_and_copy_version_does_not_replace_draft(
             a.evaluate('v=>v.currentTime=0.25')
             page.wait_for_function("Math.abs(document.querySelector('[data-compare-video-b]').currentTime-0.75)<0.05")
             page.locator('[data-compare-step="1"]').click()
+            expect(page.locator('[data-compare-frames]')).to_contain_text('A #7')
+            page.locator('[data-compare-wipe]').check()
+            page.locator('[data-wipe-pos]').fill("35")
+            expect(page.locator('.w-compare-videos.w-wipe')).to_be_visible()
+            assert page.locator('.w-wipe figure+figure').evaluate("e=>getComputedStyle(e).clipPath.includes('35%')")
+            page.locator('[data-cut-mark]').click()
+            page.locator('[data-compare-note]').fill("转身核口型")
+            page.locator('[data-note-save]').click()
+            expect(page.locator('[data-note-state]')).to_contain_text('已保存')
+            page.locator('[data-compare-prepare]').click()
+            expect(page.locator('[data-note-state]')).to_contain_text('已恢复')
+            expect(page.locator('[data-compare-note]')).to_have_value("转身核口型")
+            page.locator('[data-cut-back]').click()
             expect(page.locator('[data-compare-frames]')).to_contain_text('A #7')
             page.locator('[data-compare-zoom]').select_option('1.5')
             assert a.evaluate('v=>v.style.transform') == 'scale(1.5)'

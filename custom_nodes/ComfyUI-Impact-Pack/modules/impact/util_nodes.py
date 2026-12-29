@@ -530,17 +530,7 @@ class MakeImageBatch:
     CATEGORY = "ImpactPack/Util"
 
     def doit(self, **kwargs):
-        images = [value for value in kwargs.values()]
-
-        if len(images) == 1:
-            return (images[0],)
-        else:
-            image1 = images[0]
-            for image2 in images[1:]:
-                if image1.shape[1:] != image2.shape[1:]:
-                    image2 = comfy.utils.common_upscale(image2.movedim(-1, 1), image1.shape[2], image1.shape[1], "lanczos", "center").movedim(1, -1)
-                image1 = torch.cat((image1, image2), dim=0)
-            return (image1,)
+        return ImageListToImageBatch().doit(list(kwargs.values()))
 
 
 class MakeMaskBatch:
@@ -738,19 +728,19 @@ class WildcardPromptFromString:
         if exclude_tags is None:
             exclude_tags = ""
 
-        restrict_to_tags = restrict_to_tags.split(", ")
-        exclude_tags = exclude_tags.split(", ")
+        restrict_to_tags = [tag.strip() for tag in restrict_to_tags.split(",")]
+        exclude_tags = [tag.strip() for tag in exclude_tags.split(",")]
 
         output = ["[LAB]"]
         labels = []
         for x in string.split(delimiter):
             label = str(len(labels) + 1)
             labels.append(label)
-            x = x.split(", ")
+            x = [tag.strip() for tag in x.split(",")]
             if restrict_to_tags != [""]:
-                x = list(set(x) & set(restrict_to_tags))
+                x = [tag for tag in dict.fromkeys(x) if tag in restrict_to_tags]
             if exclude_tags != [""]:
-                x = list(set(x) - set(exclude_tags))
+                x = [tag for tag in dict.fromkeys(x) if tag not in exclude_tags]
             prompt_for_seg = f'[{label}] {prefix_all} {", ".join(x)} {postfix_all}'.strip()
             output.append(prompt_for_seg)
         output = "\n".join(output)

@@ -1,11 +1,13 @@
 """Isolated real Chromium task drawer polling; mocked read-only Core API."""
 from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
 from threading import Thread
 import uuid
 
 from playwright.sync_api import sync_playwright, expect, Error
+
+from director_static_server import DirectorStaticServer
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -18,7 +20,7 @@ def test_task_drawer_polls_without_editing_or_submitting_and_discards_late_respo
         def guess_type(self, path):
             return 'text/javascript' if path.endswith('.mjs') else super().guess_type(path)
 
-    server = ThreadingHTTPServer(('127.0.0.1', 0), partial(Quiet, directory=str(ROOT/'web/director')))
+    server = DirectorStaticServer(('127.0.0.1', 0), partial(Quiet, directory=str(ROOT/'web/director')))
     Thread(target=server.serve_forever, daemon=True).start()
     try:
         with sync_playwright() as playwright:
@@ -42,9 +44,12 @@ def test_task_drawer_polls_without_editing_or_submitting_and_discards_late_respo
 
             page.route('**/results/**', results)
             page.goto(f'http://127.0.0.1:{server.server_port}/index.html', wait_until='networkidle')
-            page.clock.install()
             draft_js = "() => JSON.parse(localStorage.getItem(Object.keys(localStorage).find(key=>key.startsWith('t8director.draft:'))))"
+            # An idle network does not mean the tab lock and initial draft
+            # have been committed. Start the fake polling clock after boot.
+            page.wait_for_function(draft_js, timeout=15000)
             project = page.evaluate(draft_js)
+            page.clock.install()
             records.append({'shot_id': project['current'], 'prompt_id': 'task-1', 'submitted_at': 1})
             page.evaluate("([id,batch])=>localStorage.setItem('t8director.batch:'+id,batch)",
                           [project['id'], 'd02-isolated'])

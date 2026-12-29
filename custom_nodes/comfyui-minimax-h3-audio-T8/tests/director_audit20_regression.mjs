@@ -140,12 +140,19 @@ test('rejected copy allows corrected draft but keeps its one target identity',as
 });
 
 test('save works during generation without changing frozen generation',async()=>{
-  let running=true;
+  let running=true, signalPolling;
+  const polling=new Promise(resolve=>{signalPolling=resolve;});
   const h=harness({route:(req,response)=>{
     if(req.path.endsWith('/generate'))return response({prompt_id:'active'});
-    if(req.path.includes('/jobs/'))return response(running?{state:'running'}:video);
+    if(req.path.includes('/jobs/')){
+      signalPolling();
+      return response(running?{state:'running'}:video);
+    }
   }});
-  await h.service.restore();const generating=h.click({action:'generate'});await flush();
+  await h.service.restore();const generating=h.click({action:'generate'});
+  // An asynchronous project digest can outlive a single event-loop turn.
+  await Promise.race([polling, generating.then(()=>assert.fail('generation ended before polling'))]);
+  await flush();
   h.doc().shots[0].simplePrompt='edited while generating';await h.click({service:'save'});
   assert.equal(h.server.size,1);assert.equal([...h.server.values()][0].doc.shots[0].simplePrompt,'edited while generating');
   assert.notEqual(h.requests.find(r=>r.path.endsWith('/generate')).body.project.doc.shots[0].simplePrompt,'edited while generating');
@@ -159,4 +166,85 @@ test('restricted sessionStorage does not crash service initialization or remote 
     const service=makeDirectorServices(h.ctx);await service.restore();await h.click({service:'save'});
     assert.equal(h.server.size,1);assert.ok(h.messages.some(m=>m.type==='t8-director:saved'));
   }finally{Object.defineProperty(globalThis,'sessionStorage',descriptor);}
+});
+
+// Project boundary regressions: exercise the actual save, open and node message handlers.
+for(const fault of ['id','revision','missing'])test('invalid save acknowledgement preserves the current CAS revision: '+fault,async()=>{
+  const h=harness({route:(r,response)=>{
+    if(!r.path.includes('/projects/')||!r.body)return;
+    return response(fault==='missing'?{}:{id:fault==='id'?'other':r.body.project.id,revision:fault==='revision'?91:r.body.expected_revision+1});
+  }});
+  await h.service.restore();
+  const before=h.service.envelope();
+  await h.click({service:'save'});
+  assert.deepEqual(h.service.envelope(),before);
+  assert.equal(h.messages.some(m=>m.type==='t8-director:saved'),false);
+  assert.match(h.$('[data-save]').textContent,/未完成/);
+});
+
+test('lost save-as reply and retry cannot overwrite title typed after the failed attempt',async()=>{
+  const targets=[];let saved;
+  const h=harness({route:(r,response)=>{
+    if(!r.path.includes('/projects/'))return;
+    if(!r.body)return response(saved);
+    targets.push(r.body.project.id);
+    if(saved)return response({error:'conflict'},409);
+    saved={...r.body.project,revision:1};
+    throw Error('reply lost');
+  }});
+  await h.service.restore();await h.click({service:'copy'});
+  h.input({matches:s=>s==='[data-project-title]',value:'latest project title'});
+  await h.click({service:'copy'});
+  assert.deepEqual(targets,[saved.id,saved.id]);
+  assert.equal(h.service.envelope().id,saved.id);
+  assert.equal(h.service.envelope().title,'latest project title');
+  assert.equal(JSON.parse(h.local.getItem('t8director.draft:audit')).title,'latest project title');
+  assert.equal(h.messages.at(-1).project.title,saved.title);
+  assert.match(h.$('[data-save]').textContent,/后续编辑/);
+});
+
+for(const fault of ['wrong-id','no-assets','duplicate-asset','missing-shot','invalid-revision'])test('open project is atomic for '+fault,async()=>{
+  const b=project('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'),target=b.id;
+  if(fault==='wrong-id')b.id='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  if(fault==='no-assets')delete b.assets;
+  if(fault==='duplicate-asset')b.assets=[{id:'one'},{id:'one'}];
+  if(fault==='missing-shot')b.current='unknown';
+  if(fault==='invalid-revision')b.revision=null;
+  const h=harness({route:(r,response)=>r.path.endsWith('/projects/'+target)?response(b):undefined});
+  await h.service.restore();
+  const before=h.service.envelope(),token=h.service.contextToken();
+  globalThis.confirm=()=>true;await h.click({openProject:target});
+  assert.equal(h.service.contextToken(),token);
+  assert.deepEqual(h.service.envelope(),before);
+  h.service.draft();
+  assert.equal(JSON.parse(h.local.getItem('t8director.draft:audit')).id,before.id);
+});
+
+for(const change of ['decline','accept','quota','late-edit','late-modal','unchanged'])test('embedded node snapshot respects restored browser draft: '+change,async()=>{
+  const initial=project(),h=harness({initial});
+  window.parent=parent;
+  let receive,confirms=0;
+  window.addEventListener=(name,callback)=>{if(name==='message')receive=callback;};
+  const service=makeDirectorServices(h.ctx);
+  await service.restore();
+  const incoming=service.envelope();
+  if(change!=='unchanged')incoming.doc.shots[0].simplePrompt='older node text';
+  if(change==='late-edit'){h.doc().shots[0].simplePrompt='new text';service.draft();}
+  if(change==='late-modal')h.input({matches:()=>false});
+  if(change==='quota')h.local.setItem=()=>{throw Error('quota');};
+  globalThis.confirm=()=>{confirms++;return change!=='decline';};
+  const before=service.envelope(),token=service.contextToken();
+  const deliver=()=>receive({origin:location.origin,source:parent,data:{type:'t8-director:init',project:incoming}});
+  deliver();
+  if(change==='accept'){
+    assert.deepEqual(service.envelope(),incoming);
+    assert.deepEqual(JSON.parse(h.local.getItem('t8director.draft:audit:backup:'+initial.id)),before);
+  }else{
+    assert.equal(service.contextToken(),token);
+    assert.deepEqual(service.envelope(),before);
+  }
+  assert.equal(confirms,['late-edit','late-modal','unchanged'].includes(change)?0:1);
+  if(change==='quota')assert.match(h.$('[data-dialog]').innerHTML,/backup-export/);
+  h.doc().shots[0].simplePrompt='newer';service.draft();deliver();
+  assert.equal(h.doc().shots[0].simplePrompt,'newer');
 });

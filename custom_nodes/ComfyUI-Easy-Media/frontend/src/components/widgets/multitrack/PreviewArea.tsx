@@ -24,11 +24,10 @@ import {
   MULTITRACK_DEFAULT_REF_IMAGE_SIZE,
   MULTITRACK_REF_IMAGE_SIZES,
   MULTITRACK_TASK_MODES,
-  parseMultiTrackPreviewResolution,
   segmentDuration,
-  type MultiTrackVideoMetadata,
   type SelectedMultiTrackSegment,
 } from '@/lib/multitrack-utils'
+import { useMultiTrackPreviewResolution } from '@/hooks/use-multitrack-preview-resolution'
 import { useMultiTrackResolutionInput } from '@/hooks/use-multitrack-resolution-input'
 import { useExpandedImagePreview } from '@/hooks/use-expanded-image-preview'
 import { useT } from '@/lib/i18n'
@@ -57,7 +56,6 @@ import {
   appendTaskMods, canShareTaskMod, MAX_TASK_MODS, replaceTaskMod, sharedTaskModUpdates, taskMods,
   type TaskModUpdate,
 } from '@/lib/task-mod-utils'
-import { loadBrowserVideoMetadata } from '@/lib/video-utils'
 import { DEFAULT_SUBTITLE_STYLE } from '@/lib/subtitle-recognition'
 import { invalidateMediaListCache } from '@/stores/media-list-store'
 import type { MultiTrack, MultiTrackContinuityMode, MultiTrackRefImageSize, MultiTrackSegment, MultiTrackSegmentContent, MultiTrackSubtitleStyle, MultiTrackTaskImage, MultiTrackTaskMod, MultiTrackTaskMode, MultiTrackUserPromptVariant, TrackData } from '@/types/multitrack'
@@ -288,7 +286,6 @@ export function PreviewArea({
     text: string
   } | null>(null)
   const [editingSubtitle, setEditingSubtitle] = useState<{ segmentId: string; text: string } | null>(null)
-  const [firstVideoMetadata, setFirstVideoMetadata] = useState<MultiTrackVideoMetadata | null>(null)
   const resolutionInput = useMultiTrackResolutionInput(node)
   const imageSlotItems = useMemo(
     () => computeSlotItems(node, app, 'image'),
@@ -303,21 +300,10 @@ export function PreviewArea({
     () => data.tracks.some((track) => track.segments.length > 0),
     [data.tracks],
   )
-  const firstVideoUrl = useMemo(() => {
-    const firstVideoSegment = videoSegments.find((segment) => segment.content.media_type === 'video')
-    if (!firstVideoSegment) return null
-    return mediaContentToViewUrl({
-      source_type: firstVideoSegment.content.source_type ?? 'input',
-      file_path: firstVideoSegment.content.file_path,
-      local_path: firstVideoSegment.content.local_path,
-      url: firstVideoSegment.content.url,
-      slot_name: firstVideoSegment.content.slot_name,
-    })
-  }, [videoSegments])
   const previewSelectedSegment = selectedSegment?.trackType === 'audio' ? null : selectedSegment
   const activeVideo = previewSelectedSegment?.trackType === 'task'
     ? null
-    : getActivePreviewVideoSegment(data, currentTime, previewSelectedSegment?.trackType === 'video' ? previewSelectedSegment.segment.id : null)
+    : getActivePreviewVideoSegment(data, currentTime, previewSelectedSegment?.trackType === 'video' ? previewSelectedSegment.segment.id : null, resolutionInput.format)
   const activeAudioSources = getActivePreviewAudioSources(data, currentTime, previewSelectedSegment)
   const activeTaskImages = previewSelectedSegment === null ? getActiveTaskImages(data, currentTime) : null
   const activeTaskPrompt = previewSelectedSegment === null ? getActiveTaskPrompt(data, currentTime) : null
@@ -334,10 +320,17 @@ export function PreviewArea({
     if (selectedIndex < 0) return [...segments, selectedSubtitle]
     return segments.map((segment, index) => index === selectedIndex ? selectedSubtitle : segment)
   }, [currentTime, data, previewSelectedSegment])
-  const resolution = parseMultiTrackPreviewResolution(resolutionInput, firstVideoMetadata)
+  const resolution = useMultiTrackPreviewResolution(data.tracks, activeVideo, resolutionInput)
   const selectedMediaDuration = selectedSegment?.trackType === 'video' || selectedSegment?.trackType === 'audio'
     ? frameToSeconds(segmentDuration(selectedSegment.segment), data.frame_rate)
     : null
+  const selectedTrack = data.tracks.find((track) => track.id === selectedSegment?.trackId)
+  const referenceVideo = resolutionInput.format === 'MiniMax'
+    && selectedTrack?.type === 'video'
+    && selectedTrack.audio_locked !== true
+    && selectedSegment?.segment.content.media_type === 'video'
+    ? selectedSegment.segment
+    : undefined
   const selectedSubtitleStyle = selectedSegment?.trackType === 'subtitle'
     ? clampSubtitleStyle({
         ...DEFAULT_SUBTITLE_STYLE,
@@ -421,27 +414,6 @@ export function PreviewArea({
       setExpandedTaskImageTarget(null)
     }
   }, [expandedTaskImageTarget, activeTaskImages?.segmentId])
-
-  useEffect(() => {
-    if (!firstVideoUrl) {
-      setFirstVideoMetadata(null)
-      return
-    }
-
-    let cancelled = false
-    loadBrowserVideoMetadata(firstVideoUrl)
-      .then((metadata) => {
-        if (!cancelled) setFirstVideoMetadata({ width: metadata.width, height: metadata.height })
-      })
-      .catch((error: unknown) => {
-        console.error('[PreviewArea] failed to read first video metadata:', error)
-        if (!cancelled) setFirstVideoMetadata(null)
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [firstVideoUrl])
 
   function handleActiveTaskImageReorderDrop(targetImageId: string) {
     if (!activeTaskImages) return
@@ -1168,6 +1140,7 @@ export function PreviewArea({
                   <TooltipTrigger asChild>
                     <SelectTrigger
                       data-testid="task-continuity-mode-select"
+                      data-multitrack-guide-target="continuity-mode"
                       aria-label={t('multitrack.continuityMode')}
                       className="h-5 min-h-0 w-24 shrink-0 cursor-pointer border-none bg-transparent px-1 text-[9px] leading-4 text-primary shadow-none focus-visible:ring-1 focus-visible:ring-ring [&_svg]:size-3"
                       onClick={(event) => event.stopPropagation()}
@@ -1217,7 +1190,9 @@ export function PreviewArea({
                       <SelectValue />
                     </SelectTrigger>
                   </TooltipTrigger>
-                  <TooltipContent side="top">{t('multitrack.refImageSizeTooltip')}</TooltipContent>
+                  <TooltipContent side="top" className="max-w-72 whitespace-pre-line">
+                    {t('multitrack.refImageSizeTooltip')}
+                  </TooltipContent>
                 </Tooltip>
               </TooltipProvider>
               <SelectContent>
@@ -1244,6 +1219,7 @@ export function PreviewArea({
               <TooltipTrigger asChild>
                 <SelectTrigger
                   data-testid="task-mode-select"
+                  data-multitrack-guide-target="generation-type"
                   aria-label={t('multitrack.taskMode')}
                   className="h-5 min-h-0 w-12 shrink-0 cursor-pointer border-none bg-transparent px-1 text-[9px] leading-4 text-primary shadow-none focus-visible:ring-1 focus-visible:ring-ring [&_svg]:size-3"
                   onClick={(event) => event.stopPropagation()}
@@ -1540,7 +1516,8 @@ export function PreviewArea({
           ? selectedSegment.segment.content.muted === true
           : false}
         selectedMediaDuration={selectedMediaDuration}
-        selectedTrackAudioLocked={data.tracks.find((track) => track.id === selectedSegment?.trackId)?.audio_locked === true}
+        referenceVideo={referenceVideo}
+        selectedTrackAudioLocked={selectedTrack?.audio_locked === true}
         onSelectedTrackAudioSettingsChange={selectedSegment && onTrackAudioSettingsChange
           ? (patch) => onTrackAudioSettingsChange(selectedSegment.trackId, patch)
           : undefined}

@@ -1,0 +1,422 @@
+{
+  "last_node_id": 8,
+  "last_link_id": 7,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "MiniMaxH3MoBackLoaderT8",
+      "pos": [
+        0,
+        0
+      ],
+      "size": [
+        385,
+        200
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "title": "01  ·  MoBack 模型  /  独立于 H3",
+      "properties": {
+        "Node name for S&R": "MiniMaxH3MoBackLoaderT8"
+      },
+      "widgets_values": [
+        "MoBack-Turbo",
+        "Qwen3-VL-8B-Instruct",
+        "Wan2.1_VAE.pth",
+        "(bundle)",
+        "(bundle)"
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "moback_model",
+          "type": "T8_MOBACK_MODEL",
+          "slot_index": 0,
+          "links": [
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "LoadVideo",
+      "pos": [
+        0,
+        260
+      ],
+      "size": [
+        385,
+        310
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "title": "02  ·  载入待换景视频",
+      "properties": {
+        "Node name for S&R": "LoadVideo"
+      },
+      "widgets_values": [
+        "MoBack-source.mp4"
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "VIDEO",
+          "type": "VIDEO",
+          "slot_index": 0,
+          "links": [
+            2,
+            5
+          ]
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "MiniMaxH3MoBackEditT8",
+      "pos": [
+        455,
+        0
+      ],
+      "size": [
+        480,
+        690
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "title": "03  ·  编辑关键帧  /  Turbo 4 步",
+      "properties": {
+        "Node name for S&R": "MiniMaxH3MoBackEditT8"
+      },
+      "widgets_values": [
+        "C · 编辑关键帧",
+        "Propagate the edited background and lighting from <Picture 1> across this entire shot. Preserve the dancer, face, translucent clothing and original movement.",
+        42,
+        "fixed",
+        49,
+        0,
+        1,
+        "0",
+        "strict",
+        "original",
+        896,
+        864,
+        480,
+        "auto",
+        "auto",
+        25.0
+      ],
+      "inputs": [
+        {
+          "name": "moback_model",
+          "type": "T8_MOBACK_MODEL",
+          "link": 1
+        },
+        {
+          "name": "anchor_frames",
+          "type": "STRING",
+          "widget": {
+            "name": "anchor_frames"
+          },
+          "link": 7
+        },
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "link": 2
+        },
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "reference_images",
+          "type": "IMAGE",
+          "link": 4
+        },
+        {
+          "name": "audio",
+          "type": "AUDIO",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "slot_index": 0,
+          "links": [
+            3
+          ]
+        },
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "slot_index": 1,
+          "links": []
+        },
+        {
+          "name": "fps",
+          "type": "FLOAT",
+          "slot_index": 2,
+          "links": []
+        },
+        {
+          "name": "report_json",
+          "type": "STRING",
+          "slot_index": 3,
+          "links": []
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "SaveVideo",
+      "pos": [
+        1010,
+        0
+      ],
+      "size": [
+        475,
+        445
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "title": "04  ·  保存成片",
+      "properties": {
+        "Node name for S&R": "SaveVideo"
+      },
+      "widgets_values": [
+        "video/T8-MoBack-C",
+        "auto",
+        "auto"
+      ],
+      "inputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "link": 3
+        }
+      ],
+      "outputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "slot_index": 0,
+          "links": []
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "LoadImage",
+      "pos": [
+        0,
+        840
+      ],
+      "size": [
+        385,
+        330
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "title": "参考素材  ·  编辑关键帧",
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "widgets_values": [
+        "MoBack-edited.png",
+        "image"
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "slot_index": 0,
+          "links": [
+            4
+          ]
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "slot_index": 1,
+          "links": []
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "MiniMaxH3MoBackAnchorsT8",
+      "pos": [
+        0,
+        635
+      ],
+      "size": [
+        385,
+        135
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "title": "提取关键帧  ·  在这里设置原片帧号",
+      "properties": {
+        "Node name for S&R": "MiniMaxH3MoBackAnchorsT8"
+      },
+      "widgets_values": [
+        "0"
+      ],
+      "inputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "link": 5
+        },
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "frames",
+          "type": "IMAGE",
+          "slot_index": 0,
+          "links": [
+            6
+          ]
+        },
+        {
+          "name": "anchor_frames",
+          "type": "STRING",
+          "slot_index": 1,
+          "links": [
+            7
+          ]
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "PreviewImage",
+      "pos": [
+        455,
+        800
+      ],
+      "size": [
+        480,
+        330
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "title": "预览原帧  ·  供编辑用",
+      "properties": {
+        "Node name for S&R": "PreviewImage"
+      },
+      "widgets_values": [],
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 6
+        }
+      ],
+      "outputs": []
+    },
+    {
+      "id": 8,
+      "type": "Note",
+      "pos": [
+        1010,
+        515
+      ],
+      "size": [
+        475,
+        260
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "title": "使用提示  /  T8 MoBack",
+      "properties": {
+        "Node name for S&R": "Note"
+      },
+      "widgets_values": [
+        "① 在「提取关键帧」设置原片帧号，先单独运行「预览原帧」分支。\n② 编辑完整画面，保留主体、改变背景，再载入左下方的参考图节点。不要接回未编辑的原帧。\n③ 帧号已联动。改帧号后，要重新编辑并替换对应参考图。多帧按同一顺序组成 IMAGE 批次。\n示例取前 49 帧，短片可将 num_frames 设为 0。帧号必须位于实际取到的原片帧上。\n接 H3 解码结果时，提取和换景两个节点都要断开 video、改接同一 images；仅换景节点接 audio 并填原始 fps。"
+      ],
+      "inputs": [],
+      "outputs": []
+    }
+  ],
+  "links": [
+    [
+      1,
+      1,
+      0,
+      3,
+      0,
+      "T8_MOBACK_MODEL"
+    ],
+    [
+      2,
+      2,
+      0,
+      3,
+      2,
+      "VIDEO"
+    ],
+    [
+      3,
+      3,
+      0,
+      4,
+      0,
+      "VIDEO"
+    ],
+    [
+      4,
+      5,
+      0,
+      3,
+      4,
+      "IMAGE"
+    ],
+    [
+      5,
+      2,
+      0,
+      6,
+      0,
+      "VIDEO"
+    ],
+    [
+      6,
+      6,
+      0,
+      7,
+      0,
+      "IMAGE"
+    ],
+    [
+      7,
+      6,
+      1,
+      3,
+      1,
+      "STRING"
+    ]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {},
+  "version": 0.4
+}
